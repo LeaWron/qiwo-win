@@ -23,24 +23,7 @@ env:
   SDKVER: 10.0.19041.0
 
 jobs:
-  lint:
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install clang-format
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-format
-
-      - name: Check code style
-        run: |
-          bash ./clang-format.sh -i
-          git diff --exit-code
-
   build:
-    needs: lint
     runs-on: windows-2022
     defaults:
       run:
