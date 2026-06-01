@@ -338,7 +338,7 @@ rem ---------------------------------------------------------------------------
     echo qiwo-sync-core not found; skipping qiwo-rime-sync publish.
     exit /b 0
   )
-  dotnet publish "%WEASEL_ROOT%\..\qiwo-sync-core\src\qiwo-rime-sync\qiwo-rime-sync.csproj" -c Release -o "%WEASEL_ROOT%\output\qiwo-sync"
+  dotnet publish "%WEASEL_ROOT%\..\qiwo-sync-core\src\qiwo-rime-sync\qiwo-rime-sync.csproj" -c Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -o "%WEASEL_ROOT%\output\qiwo-sync"
   if errorlevel 1 goto error
   exit /b
 

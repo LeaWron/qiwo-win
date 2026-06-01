@@ -3,67 +3,89 @@ name: CI
 on:
   push:
     branches:
-      - '*'
-    tags:
-      - '[0-9]+.*'
+      - main
+      - dev/**
   pull_request:
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  boost_version: 1.84.0
+  BOOST_ROOT: ${{ github.workspace }}\deps\boost_1_84_0
+  SDKVER: 10.0.19041.0
 
 jobs:
   lint:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout last commit
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install clang-format 18
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Install clang-format
         run: |
-          wget https://apt.llvm.org/llvm-snapshot.gpg.key
-          sudo gpg --dearmor < llvm-snapshot.gpg.key > /usr/share/keyrings/llvm-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm-toolchain-jammy-18.list
           sudo apt-get update
-          sudo apt-get install -y clang-format-18
-          sudo ln -sf /usr/bin/clang-format-18 /usr/local/bin/clang-format
-          clang-format --version
+          sudo apt-get install -y clang-format
 
-      - name: Code style lint
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        shell: bash
-        run: ./clang-format.sh -i
+      - name: Check code style
+        run: |
+          bash ./clang-format.sh -i
+          git diff --exit-code
 
   build:
     needs: lint
     runs-on: windows-2022
-    env:
-      boost_version: 1.84.0
-      BOOST_ROOT: ${{ github.workspace }}\deps\boost_1_84_0
-      SDKVER: 10.0.19041.0
-    strategy:
-      matrix:
-        variant: [msbuild, xmake]
+    defaults:
+      run:
+        working-directory: qiwo-weasel
     steps:
-      - name: Checkout last commit
+      - name: Checkout qiwo-weasel
         uses: actions/checkout@v4
         with:
+          path: qiwo-weasel
           submodules: true
           fetch-depth: 0
 
-      - name: Fetch all tags
+      - name: Checkout qiwo-sync-core
+        uses: actions/checkout@v4
+        with:
+          repository: LeaWron/qiwo-sync-core
+          ref: main
+          path: qiwo-sync-core
+          token: ${{ secrets.QIWO_CI_TOKEN || github.token }}
+
+      - name: Checkout rime-frost
+        uses: actions/checkout@v4
+        with:
+          repository: gaboolic/rime-frost
+          path: rime-frost
+
+      - name: Fetch tags
         run: git fetch --tags
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
 
       - name: Configure build environment
         shell: bash
         run: |
           cp env.vs2022.bat env.bat
-          echo git_ref_name="$(git describe --always)" >> $GITHUB_ENV
+          echo "git_ref_name=$(git describe --always)" >> "$GITHUB_ENV"
 
       - name: Cache Boost
         id: cache-boost
         uses: actions/cache@v4
         with:
-          path: |
-            ${{ env.BOOST_ROOT }}
+          path: ${{ env.BOOST_ROOT }}
           key: ${{ runner.os }}-boost-${{ env.boost_version }}
 
       - name: Install Boost
@@ -73,35 +95,32 @@ jobs:
           ./install_boost.bat
           ./build.bat boost arm64
 
-      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
         with:
           sdk: ${{ env.SDKVER }}
 
-      # bundled winsparkle v0.9.2 to disable auto open ReleaseNoteUrl in default browser
-      - name: cache bundled winsparkle
+      - name: Cache WinSparkle
         id: cache-winsparkle
         uses: actions/cache@v4
         with:
           path: |
-            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.dll
-            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.lib
-            ${{ github.workspace }}\winsparkle\Release\WinSparkle.dll
-            ${{ github.workspace }}\winsparkle\Release\WinSparkle.lib
+            ${{ github.workspace }}\qiwo-weasel\winsparkle\x64\Release\WinSparkle.dll
+            ${{ github.workspace }}\qiwo-weasel\winsparkle\x64\Release\WinSparkle.lib
+            ${{ github.workspace }}\qiwo-weasel\winsparkle\Release\WinSparkle.dll
+            ${{ github.workspace }}\qiwo-weasel\winsparkle\Release\WinSparkle.lib
           key: ${{ runner.os }}-winsparkle-v0.9.2-bundled
-          restore-keys: |
-            winsparkle-v0.9.2-bundled
 
-      - name: Build bundled winsparkle
+      - name: Build WinSparkle
         if: steps.cache-winsparkle.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           if (Test-Path winsparkle) { Remove-Item -Recurse -Force winsparkle }
-          # Clone winsparkle repo v0.9.2
           git clone https://github.com/vslavik/winsparkle.git -b v0.9.2 --depth 1
-          cd winsparkle
+          Set-Location winsparkle
           git submodule update --init --recursive
-          copy ..\bundled_winsparkle.patch .
+          Copy-Item ..\bundled_winsparkle.patch .
           git apply bundled_winsparkle.patch
           nuget restore
           msbuild -m -t:Build -p:Configuration=Release -p:Platform=x64 WinSparkle.sln
@@ -111,10 +130,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          copy .\winsparkle\x64\Release\WinSparkle.dll .\output\
-          copy .\winsparkle\x64\Release\WinSparkle.lib .\lib64\
-          copy .\winsparkle\Release\WinSparkle.dll .\output\Win32\
-          copy .\winsparkle\Release\WinSparkle.lib .\lib\
+          Copy-Item .\winsparkle\x64\Release\WinSparkle.dll .\output\
+          Copy-Item .\winsparkle\x64\Release\WinSparkle.lib .\lib64\
+          Copy-Item .\winsparkle\Release\WinSparkle.dll .\output\Win32\
+          Copy-Item .\winsparkle\Release\WinSparkle.lib .\lib\
 
       - name: Get Rime files
         shell: pwsh
@@ -128,64 +147,24 @@ jobs:
           $ErrorActionPreference = 'Stop'
           .\build.bat data
 
-      - name: Setup xmake
-        if: matrix.variant == 'xmake'
-        uses: xmake-io/github-action-setup-xmake@v1
-
-      - name: Build Weasel
-        shell: pwsh
-        id: build_weasel
-        env:
-          RELEASE_BUILD: ${{ (github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/')) && '1' || '' }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ('${{ matrix.variant }}' -eq 'msbuild') {
-            .\build.bat arm64 installer
-          } else {
-            .\xbuild.bat arm64 installer
-          }
-
-      - name: Compress Debug Symbols
-        if: matrix.variant == 'msbuild'
+      - name: Build installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          output\7z.exe a -t7z "./output/archives/debug_symbols.7z" "output/*.pdb" -r
+          .\build.bat arm64 installer
 
-      - name: Upload artifacts
-        if: matrix.variant == 'msbuild'
+      - name: Compress debug symbols
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          output\7z.exe a -t7z ".\output\archives\debug_symbols.7z" "output\*.pdb" -r
+
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: weasel-artifact-${{ env.git_ref_name }}
-          if-no-files-found: error
+          name: qiwo-weasel-${{ env.git_ref_name }}
           path: |
-            .\output\archives\weasel*.exe
-            .\output\archives\debug_symbols.7z
-
-      # Release-only steps (run on tags or master)
-      - name: Extract changelog
-        if: ${{ github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
-        shell: pwsh
-        run: .\extract_changelog.ps1
-
-      - name: Create Nightly release
-        if: ${{ github.repository == 'rime/weasel' && github.ref == 'refs/heads/master' && matrix.variant == 'msbuild' }}
-        uses: 'marvinpinto/action-automatic-releases@latest'
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          automatic_release_tag: latest
-          prerelease: true
-          title: "Nightly Build"
-          files: |
-            ./output/archives/weasel*.exe
-            ./output/archives/debug_symbols.7z
-
-      - name: Release (stable)
-        if: ${{ github.repository == 'rime/weasel' && startsWith(github.ref, 'refs/tags/') && matrix.variant == 'msbuild' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          files: |
-            ./output/archives/weasel*.exe
-            ./output/archives/debug_symbols.7z
-          body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md
+            qiwo-weasel/output/archives/weasel*.exe
+            qiwo-weasel/output/archives/debug_symbols.7z
+          if-no-files-found: error
+          retention-days: 30
