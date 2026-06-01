@@ -12,7 +12,6 @@ permissions:
 env:
   boost_version: 1.84.0
   BOOST_ROOT: ${{ github.workspace }}\deps\boost_1_84_0
-  QIWO_CI_TOKEN: ${{ secrets.QIWO_CI_TOKEN }}
   SDKVER: 10.0.19041.0
 
 jobs:
@@ -26,30 +25,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: qiwo-weasel
-          submodules: true
+          submodules: recursive
           fetch-depth: 0
-
-      - name: Check qiwo-sync-core token
-        shell: pwsh
-        run: |
-          if (-not $env:QIWO_CI_TOKEN) {
-            Write-Error "Set QIWO_CI_TOKEN with read access to LeaWron/qiwo-sync-core."
-            exit 1
-          }
-
-      - name: Checkout qiwo-sync-core
-        uses: actions/checkout@v4
-        with:
-          repository: LeaWron/qiwo-sync-core
-          ref: main
-          path: qiwo-sync-core
-          token: ${{ secrets.QIWO_CI_TOKEN }}
-
-      - name: Checkout rime-frost
-        uses: actions/checkout@v4
-        with:
-          repository: gaboolic/rime-frost
-          path: rime-frost
 
       - name: Fetch tags
         run: git fetch --tags

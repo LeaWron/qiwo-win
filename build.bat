@@ -7,7 +7,7 @@ if not exist env.bat copy env.bat.template env.bat
 if exist env.bat call env.bat
 
 if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
-if not defined QIWO_FROST_ROOT set QIWO_FROST_ROOT=%WEASEL_ROOT%\..\rime-frost
+if not defined QIWO_FROST_ROOT set QIWO_FROST_ROOT=%WEASEL_ROOT%\rime-frost
 
 if not defined VERSION_MAJOR set VERSION_MAJOR=0
 if not defined VERSION_MINOR set VERSION_MINOR=17
@@ -334,11 +334,11 @@ rem ---------------------------------------------------------------------------
 
 rem ---------------------------------------------------------------------------
 :build_qiwo_sync
-  if not exist "%WEASEL_ROOT%\..\qiwo-sync-core\src\qiwo-rime-sync\qiwo-rime-sync.csproj" (
+  if not exist "%WEASEL_ROOT%\qiwo-sync-core\src\qiwo-rime-sync\qiwo-rime-sync.csproj" (
     echo qiwo-sync-core not found; skipping qiwo-rime-sync publish.
     exit /b 0
   )
-  dotnet publish "%WEASEL_ROOT%\..\qiwo-sync-core\src\qiwo-rime-sync\qiwo-rime-sync.csproj" -c Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -o "%WEASEL_ROOT%\output\qiwo-sync"
+  dotnet publish "%WEASEL_ROOT%\qiwo-sync-core\src\qiwo-rime-sync\qiwo-rime-sync.csproj" -c Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true -o "%WEASEL_ROOT%\output\qiwo-sync"
   if errorlevel 1 goto error
   exit /b
 
