@@ -13,6 +13,8 @@ changes happen here.
 - installer staging copies bundled `rime-frost` into `data/rime-frost`
 - installer staging publishes `qiwo-rime-sync` into `qiwo-sync`
 - `WeaselDeployer.exe /sync` runs Qiwo WebDAV sync and redeploys Rime afterward
+- `WeaselDeployer.exe /sync-user-dict` imports pulled user dictionary snapshots
+  and redeploys Rime afterward; this is also the auto-sync path
 - tray and TSF language bar menus expose WebDAV sync settings
 - `Ctrl+grave` / `F4` Rime switcher exposes the Qiwo auto spacing option
 

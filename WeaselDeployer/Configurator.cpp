@@ -224,6 +224,62 @@ static std::wstring BuildSyncFailureMessage(const ProcessResult& result) {
   return message;
 }
 
+static bool RunRimeSyncUserData(RimeApi* rime, const char* stage) {
+  if (!RIME_API_AVAILABLE(rime, sync_user_data)) {
+    LOG(ERROR) << "Rime sync_user_data unavailable at " << stage;
+    return false;
+  }
+  const bool ok = rime->sync_user_data() != 0;
+  if (!ok) {
+    LOG(ERROR) << "Rime sync_user_data failed at " << stage;
+  } else {
+    LOG(INFO) << "Rime sync_user_data completed at " << stage;
+  }
+  return ok;
+}
+
+static bool RunRimeDeploy(RimeApi* rime, const char* stage) {
+  if (!RIME_API_AVAILABLE(rime, deploy)) {
+    LOG(ERROR) << "Rime deploy unavailable at " << stage;
+    return false;
+  }
+  const bool ok = rime->deploy() != 0;
+  if (!ok) {
+    LOG(ERROR) << "Rime deploy failed at " << stage;
+  } else {
+    LOG(INFO) << "Rime deploy completed at " << stage;
+  }
+  return ok;
+}
+
+static bool RunRimeDeployConfigFile(RimeApi* rime,
+                                    const char* file_name,
+                                    const char* version_key,
+                                    const char* stage) {
+  if (!RIME_API_AVAILABLE(rime, deploy_config_file)) {
+    LOG(ERROR) << "Rime deploy_config_file unavailable at " << stage;
+    return false;
+  }
+  const bool ok = rime->deploy_config_file(file_name, version_key) != 0;
+  if (!ok) {
+    LOG(ERROR) << "Rime deploy_config_file failed at " << stage << ": "
+               << file_name;
+  } else {
+    LOG(INFO) << "Rime deploy_config_file completed at " << stage << ": "
+              << file_name;
+  }
+  return ok;
+}
+
+static bool ApplyRimeSyncResults(RimeApi* rime, const char* stage) {
+  bool ok = true;
+  ok = RunRimeSyncUserData(rime, stage) && ok;
+  ok = RunRimeDeploy(rime, stage) && ok;
+  ok = RunRimeDeployConfigFile(rime, "weasel.yaml", "config_version", stage) &&
+       ok;
+  return ok;
+}
+
 static std::wstring CommonQiwoArgs(
     const std::wstring& configured_device_id = std::wstring()) {
   std::wstring args = L"--frontend weasel --rime-user-dir ";
@@ -566,7 +622,7 @@ int Configurator::SyncUserData() {
 
       // 先导出用户词库
       RimeApi* rime = rime_get_api();
-      rime->sync_user_data();
+      const bool export_ok = RunRimeSyncUserData(rime, "webdav-sync-export");
 
       std::wstring args = L"sync ";
       args += CommonQiwoArgs(device_id);
@@ -602,9 +658,14 @@ int Configurator::SyncUserData() {
                     get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
       } else {
         // 导入合并用户词库
-        rime->sync_user_data();
-        rime->deploy();
-        rime->deploy_config_file("weasel.yaml", "config_version");
+        const bool apply_ok = ApplyRimeSyncResults(rime, "webdav-sync-import");
+        if (!export_ok || !apply_ok) {
+          result = 1;
+          MessageBoxW(NULL,
+                      L"Qiwo WebDAV sync completed, but Rime user dictionary "
+                      L"import or redeploy failed. Please check Weasel logs.",
+                      get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
+        }
       }
     }
   }
@@ -619,64 +680,93 @@ int Configurator::SyncUserData() {
 }
 
 int Configurator::SyncUserDict() {
-  auto sync_tool = QiwoSyncToolPath();
-  auto settings = LoadQiwoWebDavSettings();
-  auto device_id = ResolveQiwoDeviceId(settings.device_id);
-  auto user_data_dir = WeaselUserDataPath();
-  QiwoInstallationHelper::Ensure(user_data_dir.u8string(), wtou8(device_id));
-
-  // 先导出词库
-  RimeApi* rime = rime_get_api();
-  rime->sync_user_data();
-
-  // 使用 sync-user-dict 模式（仅同步 sync/ 目录）
-  auto remote_url = GetEnvVar(L"QIWO_WEBDAV_URL");
-  if (remote_url.empty()) {
-    remote_url = BuildQiwoRemoteUrl(settings);
-  }
-
-  if (!std::filesystem::exists(sync_tool)) {
-    LOG(ERROR) << "qiwo-rime-sync.exe not found.";
+  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
+  if (!hMutex) {
+    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
     return 1;
   }
-  if (remote_url.empty()) {
-    LOG(ERROR) << "WebDAV URL not configured.";
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    LOG(WARNING) << "another deployer process is running; aborting operation.";
+    CloseHandle(hMutex);
     return 1;
   }
 
-  std::wstring args = L"sync-user-dict ";
-  args += CommonQiwoArgs(device_id);
-  args += L" --remote-url ";
-  args += QuoteArg(remote_url);
-
-  auto username = GetEnvVar(L"QIWO_WEBDAV_USERNAME");
-  if (username.empty())
-    username = settings.username;
-  if (!username.empty()) {
-    args += L" --username ";
-    args += QuoteArg(username);
+  weasel::Client client;
+  if (client.Connect()) {
+    LOG(INFO) << "Turning WeaselServer into maintenance mode for user dict sync.";
+    client.StartMaintenance();
   }
 
-  auto password = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
-  if (!password.empty()) {
-    args += L" --password-env QIWO_WEBDAV_PASSWORD";
-  } else if (!settings.password.empty()) {
-    args += L" --password ";
-    args += QuoteArg(settings.password);
-  }
+  int result = 0;
+  {
+    auto sync_tool = QiwoSyncToolPath();
+    auto settings = LoadQiwoWebDavSettings();
+    auto device_id = ResolveQiwoDeviceId(settings.device_id);
+    auto user_data_dir = WeaselUserDataPath();
+    QiwoInstallationHelper::Ensure(user_data_dir.u8string(), wtou8(device_id));
 
-  auto process_result = RunProcess(sync_tool, args);
-  int result = process_result.exit_code;
-  if (result == 0) {
-    // 导入词库
-    rime->sync_user_data();
-    rime->deploy();
-    rime->deploy_config_file("weasel.yaml", "config_version");
-  } else {
-    LOG(ERROR) << "Qiwo user dict WebDAV sync failed: " << result;
-    if (!process_result.output.empty()) {
-      LOG(ERROR) << wtou8(process_result.output);
+    // 先导出词库
+    RimeApi* rime = rime_get_api();
+    const bool export_ok =
+        RunRimeSyncUserData(rime, "webdav-user-dict-export");
+
+    // 使用 sync-user-dict 模式（仅同步 sync/ 目录）
+    auto remote_url = GetEnvVar(L"QIWO_WEBDAV_URL");
+    if (remote_url.empty()) {
+      remote_url = BuildQiwoRemoteUrl(settings);
     }
+
+    if (!std::filesystem::exists(sync_tool)) {
+      LOG(ERROR) << "qiwo-rime-sync.exe not found.";
+      result = 1;
+    } else if (remote_url.empty()) {
+      LOG(ERROR) << "WebDAV URL not configured.";
+      result = 1;
+    } else {
+      std::wstring args = L"sync-user-dict ";
+      args += CommonQiwoArgs(device_id);
+      args += L" --remote-url ";
+      args += QuoteArg(remote_url);
+
+      auto username = GetEnvVar(L"QIWO_WEBDAV_USERNAME");
+      if (username.empty())
+        username = settings.username;
+      if (!username.empty()) {
+        args += L" --username ";
+        args += QuoteArg(username);
+      }
+
+      auto password = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
+      if (!password.empty()) {
+        args += L" --password-env QIWO_WEBDAV_PASSWORD";
+      } else if (!settings.password.empty()) {
+        args += L" --password ";
+        args += QuoteArg(settings.password);
+      }
+
+      auto process_result = RunProcess(sync_tool, args);
+      result = process_result.exit_code;
+      if (result == 0) {
+        // 导入词库并重新部署，确保同步后的用户词立即进入 Rime runtime。
+        const bool apply_ok =
+            ApplyRimeSyncResults(rime, "webdav-user-dict-import");
+        if (!export_ok || !apply_ok) {
+          result = 1;
+        }
+      } else {
+        LOG(ERROR) << "Qiwo user dict WebDAV sync failed: " << result;
+        if (!process_result.output.empty()) {
+          LOG(ERROR) << wtou8(process_result.output);
+        }
+      }
+    }
+  }
+
+  CloseHandle(hMutex);  // should be closed before resuming service.
+
+  if (client.Connect()) {
+    LOG(INFO) << "Resuming service after user dict sync.";
+    client.EndMaintenance();
   }
   return result;
 }
