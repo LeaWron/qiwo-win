@@ -27,7 +27,7 @@ VOID CALLBACK WeaselServerApp::AutoSyncTimerProc(HWND hwnd,
 
 void WeaselServerApp::OnAutoSync() {
   std::filesystem::path dir = install_dir();
-  execute(dir / L"WeaselDeployer.exe", std::wstring(L"/sync-user-dict"));
+  execute(dir / L"QiwoDeployer.exe", std::wstring(L"/sync-user-dict"));
 }
 
 void WeaselServerApp::StartAutoSync() {
@@ -64,7 +64,7 @@ int WeaselServerApp::Run() {
     return -1;
 
   // win_sparkle_set_appcast_url("http://localhost:8000/weasel/update/appcast.xml");
-  win_sparkle_set_registry_path("Software\\Rime\\Weasel\\Updates");
+  win_sparkle_set_registry_path("Software\\Qiwo\\Updates");
   if (GetThreadUILanguage() ==
       MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
     win_sparkle_set_lang("zh-TW");
@@ -101,19 +101,19 @@ void WeaselServerApp::SetupMenuHandlers() {
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                           [this] { return m_server.Stop() == 0; });
   m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
+                          std::bind(execute, dir / L"QiwoDeployer.exe",
                                     std::wstring(L"/deploy")));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SETTINGS,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring()));
+      std::bind(execute, dir / L"QiwoDeployer.exe", std::wstring()));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_DICT_MANAGEMENT,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));
+      std::bind(execute, dir / L"QiwoDeployer.exe", std::wstring(L"/dict")));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SYNC,
-      std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/sync")));
+      std::bind(execute, dir / L"QiwoDeployer.exe", std::wstring(L"/sync")));
   m_server.AddMenuHandler(ID_WEASELTRAY_SYNC_SETTINGS,
-                          std::bind(execute, dir / L"WeaselDeployer.exe",
+                          std::bind(execute, dir / L"QiwoDeployer.exe",
                                     std::wstring(L"/sync-settings")));
   m_server.AddMenuHandler(ID_WEASELTRAY_WIKI,
                           std::bind(open, L"https://rime.im/docs/"));

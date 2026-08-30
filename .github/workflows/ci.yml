@@ -155,8 +155,8 @@ jobs:
           Invoke-WebRequest -Uri "$upstream/COPYING-curl.txt" -OutFile ".\output\COPYING-curl.txt"
           "" | Out-File -FilePath ".\output\rime-install.bat" -Encoding ascii
           "" | Out-File -FilePath ".\output\rime-install-config.bat" -Encoding ascii
-          "" | Out-File -FilePath ".\output\start_service.bat" -Encoding ascii
-          "" | Out-File -FilePath ".\output\stop_service.bat" -Encoding ascii
+          "@echo off`r`nstart `"`" `"%~dp0QiwoServer.exe`"" | Out-File -FilePath ".\output\start_service.bat" -Encoding ascii
+          "@echo off`r`n`"%~dp0QiwoServer.exe`" /q" | Out-File -FilePath ".\output\stop_service.bat" -Encoding ascii
 
   # ── Build: uses cached dependencies to build the installer ────
   build:
@@ -270,10 +270,10 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: weasel-artifact-${{ env.git_ref_name }}
+          name: qiwo-artifact-${{ env.git_ref_name }}
           if-no-files-found: error
           path: |
-            .\output\archives\*weasel*.exe
+            .\output\archives\*qiwo*.exe
             .\output\archives\debug_symbols.7z
 
       - name: Extract changelog
@@ -296,7 +296,7 @@ jobs:
           prerelease: true
           name: "Nightly Build"
           files: |
-            ./output/archives/*weasel*.exe
+            ./output/archives/*qiwo*.exe
             ./output/archives/debug_symbols.7z
 
       - name: Release (stable)
@@ -305,6 +305,6 @@ jobs:
         with:
           draft: true
           files: |
-            ./output/archives/*weasel*.exe
+            ./output/archives/*qiwo*.exe
             ./output/archives/debug_symbols.7z
           body_path: ${{ github.workspace }}/RELEASE_CHANGELOG.md

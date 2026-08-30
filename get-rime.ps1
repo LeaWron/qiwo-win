@@ -357,7 +357,7 @@ if ($null -ne $response.assets -and $response.assets.Count -gt 0) {
         }
         try {
           $weaselRoot = (Get-ItemProperty -Path $registryPath -ErrorAction Stop).'WeaselRoot'
-          $servercmd = Join-Path -Path $weaselRoot -ChildPath "WeaselServer.exe"
+          $servercmd = Join-Path -Path $weaselRoot -ChildPath "QiwoServer.exe"
           KillWeaselServer
           $processName = "WeaselServer"
           $dllbit64 = Is64Bit

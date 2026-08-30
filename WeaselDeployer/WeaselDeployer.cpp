@@ -48,7 +48,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
   if (!needs_mutex) {
     ret = Run(lpCmdLine);
   } else {
-    HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
+    HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerExclusiveMutex");
     if (!hMutex) {
       ret = 1;
     } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -74,10 +74,10 @@ static int Run(LPTSTR lpCmdLine) {
     WCHAR msg[1024] = {0};
     if (LoadString(GetModuleHandle(NULL), IDS_STR_HELP, msg,
                    sizeof(msg) / sizeof(TCHAR))) {
-      MessageBox(NULL, msg, L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
+      MessageBox(NULL, msg, L"Qiwo Deployer", MB_ICONINFORMATION | MB_OK);
     } else {
       MessageBox(NULL,
-                 L"Usage: WeaselDeployer.exe [options]\n"
+                 L"Usage: QiwoDeployer.exe [options]\n"
                  L"/? or /help		- Show this help message\n"
                  L"/deploy		- Update Workspace\n"
                  L"/dict		- Manage dictionary\n"

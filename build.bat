@@ -130,10 +130,10 @@ if %build_rime% == 0 (
   set build_weasel=1
 )))))
 
-rem quit WeaselServer.exe before building
+rem quit QiwoServer.exe before building
 cd /d %WEASEL_ROOT%
-if exist output\weaselserver.exe (
-  output\weaselserver.exe /q
+if exist output\QiwoServer.exe (
+  output\QiwoServer.exe /q
 )
 
 rem build booost
@@ -223,7 +223,7 @@ if %build_arm64% == 1 (
   if errorlevel 1 goto error
   popd
 
-  copy arm64x_wrapper\weaselARM64X.dll output
+  copy arm64x_wrapper\qiwoARM64X.dll output
   if errorlevel 1 goto error
 )
 

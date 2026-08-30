@@ -143,6 +143,17 @@ function Ensure-QiwoData {
       "echo Additional schema installation is not bundled in this build."
     )
   }
+
+  # real start/stop scripts (the TSF falls back to start_service.bat to launch
+  # the server; upstream CI only stubs empty files)
+  Set-Content -Path (Join-Path $OutputDir "start_service.bat") -Encoding ASCII -Value @(
+    "@echo off",
+    "start `"`" `"%~dp0QiwoServer.exe`""
+  )
+  Set-Content -Path (Join-Path $OutputDir "stop_service.bat") -Encoding ASCII -Value @(
+    "@echo off",
+    "`"%~dp0QiwoServer.exe`" /q"
+  )
 }
 
 function Ensure-Nsis {
