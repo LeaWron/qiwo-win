@@ -74,6 +74,7 @@ class WeaselServerApp {
   void StartAutoSync();
   void StopAutoSync();
   void OnAutoSync();
+  void OnAutoSyncTick();
   static VOID CALLBACK AutoSyncTimerProc(HWND, UINT, UINT_PTR, DWORD);
 
   weasel::Server m_server;
@@ -81,4 +82,5 @@ class WeaselServerApp {
   WeaselTrayIcon tray_icon;
   std::unique_ptr<RimeWithWeaselHandler> m_handler;
   UINT_PTR m_nAutoSyncTimerId = 0;
+  ULONGLONG m_lastAutoSyncTick = 0;
 };

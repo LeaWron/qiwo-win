@@ -21,7 +21,7 @@ VOID CALLBACK WeaselServerApp::AutoSyncTimerProc(HWND hwnd,
   auto* self =
       reinterpret_cast<WeaselServerApp*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
   if (self) {
-    self->OnAutoSync();
+    self->OnAutoSyncTick();
   }
 }
 
@@ -30,10 +30,9 @@ void WeaselServerApp::OnAutoSync() {
   execute(dir / L"QiwoDeployer.exe", std::wstring(L"/sync-user-dict"));
 }
 
-void WeaselServerApp::StartAutoSync() {
-  StopAutoSync();
-
-  // 直接读取 INI 设置（不依赖 WeaselDeployer 项目）
+// 每分钟自检：现读 INI（齐我助手等外部修改即时生效，无需重启服务），
+// 到期才执行词库快照同步
+void WeaselServerApp::OnAutoSyncTick() {
   auto ini_path = WeaselUserDataPath() / L".qiwo-sync" / L"webdav.ini";
   bool auto_sync =
       GetPrivateProfileIntW(L"webdav", L"auto_sync", 0, ini_path.c_str()) != 0;
@@ -45,9 +44,21 @@ void WeaselServerApp::StartAutoSync() {
   if (interval_minutes <= 0)
     return;
 
-  UINT elapse = static_cast<UINT>(interval_minutes) * 60 * 1000;
+  ULONGLONG now = GetTickCount64();
+  if (now - m_lastAutoSyncTick <
+      static_cast<ULONGLONG>(interval_minutes) * 60 * 1000)
+    return;
+
+  m_lastAutoSyncTick = now;
+  OnAutoSync();
+}
+
+void WeaselServerApp::StartAutoSync() {
+  StopAutoSync();
+  // 启动时刻起算，首个间隔到期才同步
+  m_lastAutoSyncTick = GetTickCount64();
   m_nAutoSyncTimerId =
-      SetTimer(m_server.GetHWnd(), 1, elapse, AutoSyncTimerProc);
+      SetTimer(m_server.GetHWnd(), 1, 60 * 1000, AutoSyncTimerProc);
   SetWindowLongPtr(m_server.GetHWnd(), GWLP_USERDATA,
                    reinterpret_cast<LONG_PTR>(this));
 }
@@ -115,6 +126,18 @@ void WeaselServerApp::SetupMenuHandlers() {
   m_server.AddMenuHandler(ID_WEASELTRAY_SYNC_SETTINGS,
                           std::bind(execute, dir / L"QiwoDeployer.exe",
                                     std::wstring(L"/sync-settings")));
+  m_server.AddMenuHandler(ID_WEASELTRAY_QIWO_COMPANION, [] {
+    // 齐我助手首次运行时会把自身路径写入 HKCU\Software\Qiwo\CompanionPath；
+    // 找不到（未安装或从未运行）则打开下载页
+    std::wstring companion;
+    auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Qiwo",
+                                 L"CompanionPath", companion);
+    if (!ret && !companion.empty() &&
+        std::filesystem::exists(std::filesystem::path(companion))) {
+      return execute(companion, std::wstring());
+    }
+    return open(L"https://github.com/LeaWron/qiwo-releases");
+  });
   m_server.AddMenuHandler(ID_WEASELTRAY_WIKI,
                           std::bind(open, L"https://rime.im/docs/"));
   m_server.AddMenuHandler(ID_WEASELTRAY_HOMEPAGE,
