@@ -2,27 +2,239 @@ name: qiwo-release
 
 # 打 win-v* tag 时构建安装包；配置了 QIWO_RELEASES_TOKEN secret 则自动
 # 发布到 LeaWron/qiwo-releases 并改写 appcast，否则仅上传 artifact，
-# 由本机 gh 下载后手动发布（当前采用的方式）。
+# 由本机 gh 下载后手动发布。
+# 构建体系与 ci.yml 同源（共享 boost/WinSparkle/assets 缓存），差异在于：
+# 真实 rime-frost 数据（recursive checkout 的仓内子模块）+ RELEASE_BUILD=1
+# 出无 hash 的正式版号。
 on:
   push:
     tags:
       - "win-v*"
 
 jobs:
-  release:
+  prepare-boost:
+    runs-on: windows-2022
+    env:
+      boost_version: 1.84.0
+      BOOST_ROOT: ${{ github.workspace }}/deps/boost_1_84_0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Cache Boost
+        id: cache-boost
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.BOOST_ROOT }}
+          key: ${{ runner.os }}-boost-${{ env.boost_version }}
+
+      - name: Download and build Boost
+        if: steps.cache-boost.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $boostUrl = "https://archives.boost.io/release/1.84.0/source/boost_1_84_0.zip"
+          $boostArchive = "$env:RUNNER_TEMP\boost_1_84_0.zip"
+          $boostDest = Split-Path $env:BOOST_ROOT -Parent
+          Invoke-WebRequest -Uri $boostUrl -OutFile $boostArchive
+          Expand-Archive -Path $boostArchive -DestinationPath $boostDest -Force
+          Copy-Item env.vs2022.bat env.bat
+          & cmd /c ".\build.bat boost arm64"
+
+  prepare-winsparkle:
     runs-on: windows-2022
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Cache bundled WinSparkle
+        id: cache-winsparkle
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.dll
+            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.lib
+            ${{ github.workspace }}\winsparkle\Release\WinSparkle.dll
+            ${{ github.workspace }}\winsparkle\Release\WinSparkle.lib
+          key: ${{ runner.os }}-winsparkle-v0.9.2-bundled
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: steps.cache-winsparkle.outputs.cache-hit != 'true'
+
+      - name: Build bundled WinSparkle
+        if: steps.cache-winsparkle.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path winsparkle) { Remove-Item -Recurse -Force winsparkle }
+          git clone https://github.com/vslavik/winsparkle.git -b v0.9.2 --depth 1
+          cd winsparkle
+          git submodule update --init --recursive
+          copy ..\bundled_winsparkle.patch .
+          git apply bundled_winsparkle.patch
+          nuget restore
+          msbuild -m -t:Build -p:Configuration=Release -p:Platform=x64 WinSparkle.sln
+          msbuild -m -t:Build -p:Configuration=Release -p:Platform=Win32 WinSparkle.sln
+
+  prepare-assets:
+    runs-on: windows-2022
+    outputs:
+      rime-tag: ${{ steps.rime-tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Get latest Rime release tag
+        id: rime-tag
+        shell: pwsh
+        run: |
+          $response = Invoke-RestMethod -Uri "https://api.github.com/repos/rime/librime/releases/latest" -Headers @{Accept="application/vnd.github.v3+json"}
+          "tag=$($response.tag_name)" >> $env:GITHUB_OUTPUT
+
+      - name: Cache Rime + installer resources
+        id: cache-assets
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ github.workspace }}\include
+            ${{ github.workspace }}\lib
+            ${{ github.workspace }}\lib64
+            ${{ github.workspace }}\output\7z.exe
+            ${{ github.workspace }}\output\7-zip-license.txt
+            ${{ github.workspace }}\output\curl.exe
+            ${{ github.workspace }}\output\COPYING-curl.txt
+            ${{ github.workspace }}\output\rime-install.bat
+            ${{ github.workspace }}\output\rime-install-config.bat
+            ${{ github.workspace }}\output\start_service.bat
+            ${{ github.workspace }}\output\stop_service.bat
+            ${{ github.workspace }}\output\data\opencc
+            ${{ github.workspace }}\output\Win32
+            ${{ github.workspace }}\output\rime.dll
+            ${{ github.workspace }}\output\rime.pdb
+          key: ${{ runner.os }}-rime-assets-${{ steps.rime-tag.outputs.tag }}
+
+      - name: Get Rime files
+        if: steps.cache-assets.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: .\get-rime.ps1 -use dev
+
+      - name: Prepare installer resources
+        if: steps.cache-assets.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $upstream = "https://raw.githubusercontent.com/rime/weasel/master/output"
+          Invoke-WebRequest -Uri "$upstream/7z.exe" -OutFile ".\output\7z.exe"
+          Invoke-WebRequest -Uri "$upstream/7-zip-license.txt" -OutFile ".\output\7-zip-license.txt"
+          Invoke-WebRequest -Uri "$upstream/curl.exe" -OutFile ".\output\curl.exe"
+          Invoke-WebRequest -Uri "$upstream/COPYING-curl.txt" -OutFile ".\output\COPYING-curl.txt"
+          "" | Out-File -FilePath ".\output\rime-install.bat" -Encoding ascii
+          "" | Out-File -FilePath ".\output\rime-install-config.bat" -Encoding ascii
+          "@echo off`r`nstart `"`" `"%~dp0QiwoServer.exe`"" | Out-File -FilePath ".\output\start_service.bat" -Encoding ascii
+          "@echo off`r`n`"%~dp0QiwoServer.exe`" /q" | Out-File -FilePath ".\output\stop_service.bat" -Encoding ascii
+
+  release:
+    needs: [prepare-boost, prepare-winsparkle, prepare-assets]
+    runs-on: windows-2022
+    env:
+      boost_version: 1.84.0
+      BOOST_ROOT: ${{ github.workspace }}/deps/boost_1_84_0
+      SDKVER: 10.0.19041.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
         with:
           submodules: recursive
+          fetch-depth: 0
 
-      - name: Add Rust i686 target
-        run: rustup target add i686-pc-windows-msvc
+      - name: Configure build environment
+        shell: bash
+        run: cp env.vs2022.bat env.bat
+
+      - name: Setup Rust
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
+          .\rustup-init.exe -y --default-toolchain stable --profile minimal
+          echo "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
+          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+
+      - name: Restore Boost cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.BOOST_ROOT }}
+          key: ${{ runner.os }}-boost-${{ env.boost_version }}
+          fail-on-cache-miss: true
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          sdk: ${{ env.SDKVER }}
+
+      - name: Restore WinSparkle cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.dll
+            ${{ github.workspace }}\winsparkle\x64\Release\WinSparkle.lib
+            ${{ github.workspace }}\winsparkle\Release\WinSparkle.dll
+            ${{ github.workspace }}\winsparkle\Release\WinSparkle.lib
+          key: ${{ runner.os }}-winsparkle-v0.9.2-bundled
+          fail-on-cache-miss: true
+
+      - name: Install WinSparkle files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          copy .\winsparkle\x64\Release\WinSparkle.dll .\output\
+          copy .\winsparkle\x64\Release\WinSparkle.lib .\lib64\
+          copy .\winsparkle\Release\WinSparkle.dll .\output\Win32\
+          copy .\winsparkle\Release\WinSparkle.lib .\lib\
+
+      - name: Restore Rime + installer assets
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ github.workspace }}\include
+            ${{ github.workspace }}\lib
+            ${{ github.workspace }}\lib64
+            ${{ github.workspace }}\output\7z.exe
+            ${{ github.workspace }}\output\7-zip-license.txt
+            ${{ github.workspace }}\output\curl.exe
+            ${{ github.workspace }}\output\COPYING-curl.txt
+            ${{ github.workspace }}\output\rime-install.bat
+            ${{ github.workspace }}\output\rime-install-config.bat
+            ${{ github.workspace }}\output\start_service.bat
+            ${{ github.workspace }}\output\stop_service.bat
+            ${{ github.workspace }}\output\data\opencc
+            ${{ github.workspace }}\output\Win32
+            ${{ github.workspace }}\output\rime.dll
+            ${{ github.workspace }}\output\rime.pdb
+          key: ${{ runner.os }}-rime-assets-${{ needs.prepare-assets.outputs.rime-tag }}
+          fail-on-cache-miss: true
+
+      - name: Version consistency check
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}" -replace '^win-v', ''
+          $minor = (Select-String -Path build.bat -Pattern 'VERSION_MINOR set VERSION_MINOR=(\d+)').Matches[0].Groups[1].Value
+          $major = (Select-String -Path build.bat -Pattern 'VERSION_MAJOR set VERSION_MAJOR=(\d+)').Matches[0].Groups[1].Value
+          $patch = (Select-String -Path build.bat -Pattern 'VERSION_PATCH set VERSION_PATCH=(\d+)').Matches[0].Groups[1].Value
+          $ver = "$major.$minor.$patch"
+          if ($tag -ne $ver) {
+            Write-Error "tag win-v$tag 与 build.bat 版本 $ver 不一致；先改 build.bat 再打 tag"
+          }
+
+      - name: Build data
+        shell: pwsh
+        run: .\build.bat data
 
       - name: Build installer
-        shell: cmd
-        run: tools\qiwo-build-direct.cmd
+        shell: pwsh
+        env:
+          RELEASE_BUILD: '1'
+        run: |
+          New-Item -ItemType Directory -Force -Path .\output\archives
+          .\build.bat arm64 installer
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
@@ -53,11 +265,11 @@ jobs:
           GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
         run: |
           if (-not $env:GH_TOKEN) {
-            Write-Host "未配置 QIWO_RELEASES_TOKEN，跳过自动发布（产物在 artifact，可本机 gh 发布）"
+            Write-Host "未配置 QIWO_RELEASES_TOKEN，跳过 appcast 改写"
             exit 0
           }
-          $tag = "${{ github.ref_name }}"                      # win-v0.1.0
-          $short = $tag -replace '^win-v', ''                  # 0.1.0
+          $tag = "${{ github.ref_name }}"                      # win-v0.2.0
+          $short = $tag -replace '^win-v', ''                  # 0.2.0
           $exe = Get-ChildItem output\archives\qiwo-*-installer.exe | Select-Object -First 1
           # sparkle:version 需与安装包 VIProductVersion（四段）一致
           $full = if ($exe.Name -match 'qiwo-([0-9.]+)-installer') { $Matches[1] } else { "$short.0" }
@@ -94,4 +306,3 @@ jobs:
           git add appcast
           git commit -m "appcast: win $short"
           git push
-          Pop-Location
