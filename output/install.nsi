@@ -253,6 +253,7 @@ program_files:
   File "rime-install-config.bat"
   File "start_service.bat"
   File "stop_service.bat"
+  File /nonfatal "qiwo-companion.exe"
   File "qiwo.dll"
   ${If} ${RunningX64}
     File "qiwox64.dll"

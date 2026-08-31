@@ -125,9 +125,13 @@ void WeaselServerApp::SetupMenuHandlers() {
       std::bind(execute, dir / L"QiwoDeployer.exe", std::wstring(L"/sync")));
   // WebDAV 同步设置对话框已退役出菜单（QiwoDeployer /sync-settings 仍可用），
   // 设置职责由齐我助手承接
-  m_server.AddMenuHandler(ID_WEASELTRAY_QIWO_COMPANION, [] {
-    // 齐我助手首次运行时会把自身路径写入 HKCU\Software\Qiwo\CompanionPath；
-    // 找不到（未安装或从未运行）则打开下载页
+  m_server.AddMenuHandler(ID_WEASELTRAY_QIWO_COMPANION, [dir] {
+    // 优先随安装包内置的助手；其次助手自记的 CompanionPath（独立安装或
+    // 开发版首次运行时写入 HKCU\Software\Qiwo）；都没有则打开下载页
+    auto bundled = dir / L"qiwo-companion.exe";
+    if (std::filesystem::exists(bundled)) {
+      return execute(bundled, std::wstring());
+    }
     std::wstring companion;
     auto ret = RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Qiwo",
                                  L"CompanionPath", companion);
