@@ -1,17 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-<channel>
+  <channel>
     <title>【齐我输入法】更新频道</title>
-    <link>http://rime.github.io/release/weasel/appcast.xml</link>
-    <description>小狼毫 Appcast 更新頻道</description>
-    <language>zh</language>
+    <description>齐我输入法 Windows 端稳定版更新源</description>
+    <language>zh-cn</language>
     <item>
-      <title>小狼毫 0.17.4</title>
-      <sparkle:releaseNotesLink>http://rime.github.io/release/weasel/</sparkle:releaseNotesLink>
-      <pubDate>Wed, 04 Jun 2025 12:33:57 +0800</pubDate>
-      <enclosure url="https://github.com/LeaWron/qiwo-win/releases/latest"
-                 sparkle:version="0.17.4"
-                 type="application/octet-stream"/>
+      <title>齐我输入法 0.1.0</title>
+      <sparkle:releaseNotesLink>https://github.com/LeaWron/qiwo-win/releases/tag/win-v0.1.0</sparkle:releaseNotesLink>
+      <pubDate>Sun, 31 Aug 2026 00:00:00 +0800</pubDate>
+      <enclosure
+        url="https://github.com/LeaWron/qiwo-win/releases/download/win-v0.1.0/qiwo-0.1.0.0-installer.exe"
+        sparkle:version="0.1.0.0"
+        sparkle:shortVersionString="0.1.0"
+        sparkle:os="windows"
+        type="application/octet-stream" />
     </item>
   </channel>
 </rss>
