@@ -1,13 +1,13 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Label="UserMacros">
-    <BOOST_ROOT>D:\work\AIGen\MyIME\qiwo-weasel\deps\boost_1_84_0</BOOST_ROOT>
+    <BOOST_ROOT>D:\work\AIGen\QiWoIM\qiwo-win\deps\boost_1_84_0</BOOST_ROOT>
     <PLATFORM_TOOLSET>v143</PLATFORM_TOOLSET>
     <VERSION_MAJOR>0</VERSION_MAJOR>
-    <VERSION_MINOR>17</VERSION_MINOR>
-    <VERSION_PATCH>4</VERSION_PATCH>
-    <PRODUCT_VERSION>0.17.4.0.9340367</PRODUCT_VERSION>
-    <FILE_VERSION>0.17.4.0</FILE_VERSION>
+    <VERSION_MINOR>1</VERSION_MINOR>
+    <VERSION_PATCH>0</VERSION_PATCH>
+    <PRODUCT_VERSION>0.1.0.0</PRODUCT_VERSION>
+    <FILE_VERSION>0.1.0.0</FILE_VERSION>
   </PropertyGroup>
   <ItemGroup>
     <BuildMacro Include="BOOST_ROOT">
