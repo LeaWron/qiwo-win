@@ -48,6 +48,50 @@ void RequireNotContains(const std::string& haystack,
   }
 }
 
+
+// build.bat 用一份写死的 `call :stage_frost_subdir <name>` 列表来搬运数据仓的
+// 子目录，而 qiwo-lin / qiwo-mac / qiwo-android 都是整目录拷贝。也就是说数据仓
+// 以后新增一个词典目录时，只有 Windows 会静默少发一部分数据——构建成功、安装
+// 成功、方案加载时才发现词典不在。
+//
+// 这里把那份白名单和子模块里实际的目录对一遍。opencc 由 :build_opencc_data
+// 单独处理（要先叠加 librime 自带的那份），tools/ 与 .github/ 是数据仓自己的
+// 校验脚本和 CI，都不该进分发。
+void RequireStagedSubdirsCoverTheDataRepo(const std::filesystem::path& root,
+                                          const std::string& build_bat) {
+  const auto data_dir = root / "qiwo-rime-data";
+  if (!std::filesystem::exists(data_dir / "rime_frost.schema.yaml")) {
+    // 子模块未初始化（本机克隆常态）。CI 用 submodules: true，那里会真正校验。
+    std::cout << "note: qiwo-rime-data submodule not initialized; "
+                 "skipping staged-subdir coverage check\n";
+    return;
+  }
+
+  const std::string handled_elsewhere[] = {"opencc"};
+  const std::string not_distributed[] = {"tools", ".github", ".git"};
+
+  for (const auto& entry : std::filesystem::directory_iterator(data_dir)) {
+    if (!entry.is_directory()) {
+      continue;
+    }
+    const auto name = entry.path().filename().string();
+    bool skip = false;
+    for (const auto& n : handled_elsewhere) {
+      if (name == n) skip = true;
+    }
+    for (const auto& n : not_distributed) {
+      if (name == n) skip = true;
+    }
+    if (skip) {
+      continue;
+    }
+    RequireContains(build_bat, "call :stage_frost_subdir " + name,
+                    "build.bat does not stage bundled data directory '" + name +
+                        "'; the other three platforms copy the whole tree, so "
+                        "only Windows would ship an incomplete data set");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -154,6 +198,8 @@ int main() {
                   "Batch stages the bundled data flat");
   RequireNotContains(build_bat, "call :stage_qiwo_frost",
                      "The nested rime-frost staging step is gone");
+
+  RequireStagedSubdirsCoverTheDataRepo(root, build_bat);
 
   return 0;
 }
