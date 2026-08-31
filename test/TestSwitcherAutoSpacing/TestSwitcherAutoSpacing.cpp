@@ -71,6 +71,12 @@ int main() {
                   "user.yaml should be opened through Rime user_config_open");
   RequireContains(rime_with_weasel, "_GetInitialAutoCommitSpacing",
                   "Initial option resolver");
+  // Auto spacing is opt-in and remembered per device, so a machine with no
+  // saved choice must start with it off.
+  RequireContains(rime_with_weasel, "bool enabled = false;",
+                  "Auto spacing defaults to off");
+  RequireNotContains(rime_with_weasel, "bool enabled = true;",
+                     "Auto spacing must not default to on");
   RequireContains(rime_with_weasel, "_GetLiveAutoCommitSpacing",
                   "Live option resolver");
   RequireContains(rime_with_weasel,
