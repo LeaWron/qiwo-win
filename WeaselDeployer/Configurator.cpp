@@ -582,12 +582,18 @@ int Configurator::SyncUserData() {
         args += QuoteArg(username);
       }
 
+      // Never put the password on the command line: any process running as this
+      // user can read another process's command line. RunProcess inherits our
+      // environment, so exporting it here hands it to the child without it ever
+      // being visible in the process list.
       auto password = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
+      if (password.empty() && !settings.password.empty()) {
+        SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD",
+                                settings.password.c_str());
+        password = settings.password;
+      }
       if (!password.empty()) {
         args += L" --password-env QIWO_WEBDAV_PASSWORD";
-      } else if (!settings.password.empty()) {
-        args += L" --password ";
-        args += QuoteArg(settings.password);
       }
 
       auto process_result = RunProcess(sync_tool, args);
@@ -657,12 +663,15 @@ int Configurator::SyncUserDict() {
     args += QuoteArg(username);
   }
 
+  // See the note in the sync path above: the password goes to the child through
+  // the inherited environment, never on the command line.
   auto password = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
+  if (password.empty() && !settings.password.empty()) {
+    SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", settings.password.c_str());
+    password = settings.password;
+  }
   if (!password.empty()) {
     args += L" --password-env QIWO_WEBDAV_PASSWORD";
-  } else if (!settings.password.empty()) {
-    args += L" --password ";
-    args += QuoteArg(settings.password);
   }
 
   auto process_result = RunProcess(sync_tool, args);
