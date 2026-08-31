@@ -210,6 +210,34 @@ int main() {
   const auto install_nsi = ReadFile(root / "output" / "install.nsi");
   RequireStagedSubdirsCoverTheDataRepo(root, build_bat, install_nsi);
 
+  // WebDAV 密码不得明文落盘。此前是直接写进
+  // %APPDATA%\Rime\.qiwo-sync\webdav.ini —— 该目录是当前用户私有，但同用户的
+  // 任何进程都能读，OneDrive 这类目录同步工具也会把它整份带走。
+  // Configurator 早就注意到不能把密码放命令行（改用环境变量传给子进程），
+  // 传输一直是加固的，存储不是。
+  const auto webdav_settings =
+      ReadFile(root / "WeaselDeployer" / "QiwoWebDavSettings.cpp");
+  RequireContains(webdav_settings, "CryptProtectData",
+                  "Password must be encrypted with DPAPI before it hits disk");
+  RequireContains(webdav_settings, "CryptUnprotectData",
+                  "Password must be decrypted through DPAPI");
+  RequireContains(webdav_settings, "kProtectedPasswordKey",
+                  "Encrypted password needs its own ini key");
+  // 断在形状上而不是某个字面量：settings.password 只该作为 ProtectPassword() 的
+  // 唯一实参出现。一旦它成为某个调用的非首个参数（WriteIniString(file, KEY,
+  // settings.password) 就是这个形状），说明明文又被写出去了。
+  // 先前只断言字面量 L"password"，把常量名换成 kPasswordKey 就能绕过去。
+  RequireNotContains(webdav_settings, ", settings.password)",
+                     "The plaintext password must never be written out");
+  RequireContains(webdav_settings, "ProtectPassword(settings.password)",
+                  "The password must go through DPAPI before being stored");
+  // 旧版留下的明文键必须被主动删掉，而不是只停止写入
+  RequireContains(webdav_settings,
+                  "WritePrivateProfileStringW(kSection, kPasswordKey, nullptr",
+                  "Legacy plaintext key must be removed from the ini");
+  RequireContains(webdav_settings, "SaveQiwoWebDavSettings(settings);",
+                  "Loading a legacy plaintext password must migrate it in place");
+
   // GPL-3 §4/§5(a)：内置数据的许可证与改动声明必须随安装包分发。
   // build.bat 把 LICENSE 拷成 LICENSE.rime-data.txt、QIWO-CHANGES.md 原样拷，
   // install.nsi 靠 data\*.txt 与 data\*.md 兜住它们。
