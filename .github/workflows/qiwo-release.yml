@@ -1,8 +1,8 @@
 name: qiwo-release
 
-# 打 win-v* tag 时构建安装包并发布到公开分发仓 LeaWron/qiwo-releases。
-# 需要仓库 secret QIWO_RELEASES_TOKEN：fine-grained PAT，
-# 对 LeaWron/qiwo-releases 具 contents: write 权限。
+# 打 win-v* tag 时构建安装包；配置了 QIWO_RELEASES_TOKEN secret 则自动
+# 发布到 LeaWron/qiwo-releases 并改写 appcast，否则仅上传 artifact，
+# 由本机 gh 下载后手动发布（当前采用的方式）。
 on:
   push:
     tags:
@@ -24,11 +24,22 @@ jobs:
         shell: cmd
         run: tools\qiwo-build-direct.cmd
 
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qiwo-installer
+          path: output/archives/qiwo-*-installer.exe
+          if-no-files-found: error
+
       - name: Publish to qiwo-releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
         run: |
+          if (-not $env:GH_TOKEN) {
+            Write-Host "未配置 QIWO_RELEASES_TOKEN，跳过自动发布（产物在 artifact，可本机 gh 发布）"
+            exit 0
+          }
           $tag = "${{ github.ref_name }}"
           $exe = Get-ChildItem output\archives\qiwo-*-installer.exe | Select-Object -First 1
           gh release create $tag $exe.FullName `
@@ -41,6 +52,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
         run: |
+          if (-not $env:GH_TOKEN) {
+            Write-Host "未配置 QIWO_RELEASES_TOKEN，跳过自动发布（产物在 artifact，可本机 gh 发布）"
+            exit 0
+          }
           $tag = "${{ github.ref_name }}"                      # win-v0.1.0
           $short = $tag -replace '^win-v', ''                  # 0.1.0
           $exe = Get-ChildItem output\archives\qiwo-*-installer.exe | Select-Object -First 1
