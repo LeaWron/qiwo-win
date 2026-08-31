@@ -190,6 +190,17 @@ jobs:
           echo "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
           rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
 
+      # Boost / WinSparkle / Rime 资源都已缓存，唯独两个 Rust crate 每次全量
+      # 重编（input-format 还要编三个目标三遍），是 "Build Weasel" 那 651s
+      # 里可省的一块。windows-2022 分钟按 2 倍计费。
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            qiwo-sync-core
+            qiwo-input-format-core
+          shared-key: qiwo-cores-windows
+
       - name: Restore Boost cache
         uses: actions/cache/restore@v5
         with:
