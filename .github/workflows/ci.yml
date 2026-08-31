@@ -188,7 +188,26 @@ jobs:
           Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
           .\rustup-init.exe -y --default-toolchain stable --profile minimal
           echo "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
-          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+
+      # 两个 core 各自带 rust-toolchain.toml（pin 1.95.0），而 build.bat 是
+      # pushd 进 crate 目录再调 cargo 的，所以那里生效的是被 pin 的工具链，
+      # 不是上面 --default-toolchain 装的 stable。target 必须装到被 pin 的那个
+      # 上，否则 32 位 / ARM64 会报 `can't find crate for std`——工具链文件刚
+      # 合进 core 的 main 时，win 的构建就是这么挂的。
+      #
+      # rustup 按当前目录解析活动工具链，所以在各 crate 目录里各 add 一次。
+      - name: Add Windows targets to every active toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($dir in @('.', 'qiwo-input-format-core', 'qiwo-sync-core')) {
+            if (Test-Path $dir) {
+              Push-Location $dir
+              Write-Host "== $dir => $(rustup show active-toolchain)"
+              rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+              Pop-Location
+            }
+          }
 
       # Boost / WinSparkle / Rime 资源都已缓存，唯独两个 Rust crate 每次全量
       # 重编（input-format 还要编三个目标三遍），是 "Build Weasel" 那 651s
