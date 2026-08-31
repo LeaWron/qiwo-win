@@ -186,6 +186,14 @@ call_uninstaller:
   Delete  "$R1\data\opencc\*.*"
   Delete  "$R1\data\preview\*.*"
   Delete  "$R1\data\*.*"
+  RMDir /r "$R1\data\cn_dicts"
+  RMDir /r "$R1\data\cn_dicts_cell"
+  RMDir /r "$R1\data\cn_dicts_common"
+  RMDir /r "$R1\data\cn_dicts_wb"
+  RMDir /r "$R1\data\en_dicts"
+  RMDir /r "$R1\data\lua"
+  ; pre-flatten layout: drops the stale 153MB tree when upgrading over an
+  ; installation that still had data\rime-frost\
   RMDir /r "$R1\data\rime-frost"
   RMDir /r "$R1\qiwo-sync"
   Delete  "$R1\*.*"
@@ -291,18 +299,35 @@ program_files:
   ; Qiwo sync CLI
   SetOutPath $INSTDIR\qiwo-sync
   File /nonfatal "qiwo-sync\*.*"
-  ; shared data files
+  ; shared data files -- this directory is librime's shared_data_dir
   SetOutPath $INSTDIR\data
   File "data\*.yaml"
   File /nonfatal "data\*.txt"
   File /nonfatal "data\*.gram"
-  ; bundled rime-frost resources
-  SetOutPath $INSTDIR\data\rime-frost
-  File /nonfatal /r "data\rime-frost\*.*"
-  ; opencc data files
+  ; GPL-3.0 license text and statement of modifications for the bundled data
+  File /nonfatal "data\*.md"
+  ; bundled Rime dictionaries and lua, staged flat by build.bat so librime can
+  ; resolve them. They used to be installed under data\rime-frost\ instead --
+  ; one level too deep for librime -- which is why init-frost had to copy the
+  ; whole tree into %APPDATA%\Rime.
+  SetOutPath $INSTDIR\data\cn_dicts
+  File /nonfatal /r "data\cn_dicts\*.*"
+  SetOutPath $INSTDIR\data\cn_dicts_cell
+  File /nonfatal /r "data\cn_dicts_cell\*.*"
+  SetOutPath $INSTDIR\data\cn_dicts_common
+  File /nonfatal /r "data\cn_dicts_common\*.*"
+  SetOutPath $INSTDIR\data\cn_dicts_wb
+  File /nonfatal /r "data\cn_dicts_wb\*.*"
+  SetOutPath $INSTDIR\data\en_dicts
+  File /nonfatal /r "data\en_dicts\*.*"
+  SetOutPath $INSTDIR\data\lua
+  File /nonfatal /r "data\lua\*.*"
+  ; opencc data files -- librime's standard set overlaid with rime-frost's,
+  ; which adds emoji / chinese_english / martian / moqi_chaifen
   SetOutPath $INSTDIR\data\opencc
   File "data\opencc\*.json"
   File "data\opencc\*.ocd*"
+  File /nonfatal "data\opencc\*.txt"
   ; images
   SetOutPath $INSTDIR\data\preview
   File "data\preview\*.png"
@@ -415,6 +440,13 @@ Section "Uninstall"
   Delete  "$INSTDIR\data\opencc\*.*"
   Delete  "$INSTDIR\data\preview\*.*"
   Delete  "$INSTDIR\data\*.*"
+  RMDir /r "$INSTDIR\data\cn_dicts"
+  RMDir /r "$INSTDIR\data\cn_dicts_cell"
+  RMDir /r "$INSTDIR\data\cn_dicts_common"
+  RMDir /r "$INSTDIR\data\cn_dicts_wb"
+  RMDir /r "$INSTDIR\data\en_dicts"
+  RMDir /r "$INSTDIR\data\lua"
+  ; pre-flatten layout, see the note in the upgrade path above
   RMDir /r "$INSTDIR\data\rime-frost"
   RMDir /r "$INSTDIR\qiwo-sync"
   Delete  "$INSTDIR\*.*"

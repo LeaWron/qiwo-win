@@ -110,13 +110,13 @@ function Ensure-RimePrebuilt {
 }
 
 function Ensure-QiwoData {
-  $FrostRoot = Join-Path $WeaselRoot "rime-frost"
+  $FrostRoot = Join-Path $WeaselRoot "qiwo-rime-data"
   if (!(Test-Path (Join-Path $FrostRoot "essay.txt")) -and (Test-Path (Join-Path $WeaselRoot ".gitmodules"))) {
     Push-Location $WeaselRoot
     try {
-      & git submodule update --init rime-frost
+      & git submodule update --init qiwo-rime-data
       if ($LASTEXITCODE -ne 0) {
-        throw "git submodule update --init rime-frost failed"
+        throw "git submodule update --init qiwo-rime-data failed"
       }
     }
     finally {
@@ -124,7 +124,7 @@ function Ensure-QiwoData {
     }
   }
   if (!(Test-Path (Join-Path $FrostRoot "essay.txt"))) {
-    throw "rime-frost was not found at $FrostRoot"
+    throw "qiwo-rime-data was not found at $FrostRoot"
   }
 
   Write-Step "Staging Qiwo Rime data"
@@ -139,7 +139,7 @@ function Ensure-QiwoData {
   if (!(Test-Path $RimeInstall)) {
     Set-Content -Path $RimeInstall -Encoding ASCII -Value @(
       "@echo off",
-      "echo Qiwo bundles rime-frost by default.",
+      "echo Qiwo bundles the Rime data by default.",
       "echo Additional schema installation is not bundled in this build."
     )
   }
@@ -219,7 +219,7 @@ function Invoke-QiwoBuild([string]$VsDevCmd, [string]$BoostRoot, [string]$Makens
     "set BOOST_ROOT=$BoostRoot",
     "set BJAM_TOOLSET=msvc",
     "set PLATFORM_TOOLSET=v143",
-    "set QIWO_FROST_ROOT=$WeaselRoot\rime-frost"
+    "set QIWO_FROST_ROOT=$WeaselRoot\qiwo-rime-data"
   )
   if ($Makensis) {
     $Lines += "set MAKENSIS=$Makensis"

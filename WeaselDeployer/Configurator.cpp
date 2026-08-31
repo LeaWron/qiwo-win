@@ -700,9 +700,14 @@ int Configurator::InitFrost() {
     return 0;
   }
 
-  auto frost_dir = WeaselSharedDataPath() / L"rime-frost";
+  // The bundled data is staged flat into the shared data directory, so that is
+  // what init-frost reads. It used to live one level deeper, in
+  // <shared>\rime-frost\, where librime could not resolve it -- which is why
+  // init-frost had to copy the whole tree into the user directory.
+  auto frost_dir = WeaselSharedDataPath();
   if (!std::filesystem::exists(frost_dir / L"rime_frost.schema.yaml")) {
-    LOG(WARNING) << "rime-frost bundle not found; skipping rime-frost init.";
+    LOG(WARNING) << "bundled rime data not found in shared data dir; skipping "
+                    "rime-frost init.";
     return 0;
   }
 
