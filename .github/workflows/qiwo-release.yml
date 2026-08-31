@@ -159,6 +159,18 @@ jobs:
           echo "$env:USERPROFILE\.cargo\bin" >> $env:GITHUB_PATH
           rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
 
+      - name: Install pinned toolchain targets
+        shell: pwsh
+        run: |
+          # core 子模块钉了 rust-toolchain.toml（1.95.0，targets 只列 Android），
+          # rustup 按当前目录选工具链——须为钉的工具链补装 Windows 三 target，
+          # 否则 build.bat 在 i686/arm64 编译时报 E0463 can't find crate for std
+          foreach ($d in 'qiwo-input-format-core', 'qiwo-sync-core') {
+            Push-Location $d
+            rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+            Pop-Location
+          }
+
       - name: Restore Boost cache
         uses: actions/cache/restore@v5
         with:
