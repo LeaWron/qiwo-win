@@ -773,8 +773,15 @@ bool _ReadAutoCommitSpacingConfig(const char* config_id,
   return found;
 }
 
+// Auto spacing is off until the user turns it on, and the choice is local to
+// this machine: the switcher writes it to user.yaml's var/option/ (kept out of
+// the WebDAV sync set on purpose), never to a synced file.
+//
+// The fallback used to be "on". That both contradicted the product default and
+// meant a machine with no saved choice behaved differently from the schema
+// switch's own initial state, which is 0 (off).
 bool _GetInitialAutoCommitSpacing() {
-  bool enabled = true;
+  bool enabled = false;
   if (_ReadAutoCommitSpacingConfig("user", kAutoCommitSpacingSavedOptionPath,
                                    &enabled)) {
     return enabled;
@@ -783,7 +790,7 @@ bool _GetInitialAutoCommitSpacing() {
                                    &enabled)) {
     return enabled;
   }
-  return true;
+  return false;
 }
 
 bool _GetLiveAutoCommitSpacing(RimeSessionId session_id) {

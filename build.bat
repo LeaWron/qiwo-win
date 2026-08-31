@@ -7,9 +7,9 @@ if not exist env.bat copy env.bat.template env.bat
 if exist env.bat call env.bat
 
 if not defined WEASEL_ROOT set WEASEL_ROOT=%CD%
-if not defined QIWO_FROST_ROOT set QIWO_FROST_ROOT=%WEASEL_ROOT%\rime-frost
+if not defined QIWO_FROST_ROOT set QIWO_FROST_ROOT=%WEASEL_ROOT%\qiwo-rime-data
 if not exist "%QIWO_FROST_ROOT%\rime_frost.schema.yaml" (
-  git -C "%WEASEL_ROOT%" submodule update --init rime-frost >nul 2>&1
+  git -C "%WEASEL_ROOT%" submodule update --init qiwo-rime-data >nul 2>&1
 )
 
 if not defined VERSION_MAJOR set VERSION_MAJOR=0
@@ -229,8 +229,6 @@ if %build_arm64% == 1 (
 
 call :build_qiwo_sync
 if errorlevel 1 goto error
-call :stage_qiwo_frost
-if errorlevel 1 goto error
 
 if %build_installer% == 1 (
   "%MAKENSIS%" ^
@@ -300,18 +298,17 @@ rem ---------------------------------------------------------------------------
   copy %WEASEL_ROOT%\LICENSE.txt output\
   copy %WEASEL_ROOT%\README.md output\README.txt
   if exist "%QIWO_FROST_ROOT%\essay.txt" (
-    if not exist output\data mkdir output\data
-    copy /Y "%QIWO_FROST_ROOT%\essay.txt" output\data\
-    copy /Y "%QIWO_FROST_ROOT%\*.yaml" output\data\
+    call :stage_frost_shared_data
+    if errorlevel 1 goto error
     if not exist output\rime-install.bat (
       echo @echo off> output\rime-install.bat
-      echo echo Qiwo bundles rime-frost by default.>> output\rime-install.bat
+      echo echo Qiwo bundles the Rime data by default.>> output\rime-install.bat
       echo echo Additional schema installation is not bundled in this build.>> output\rime-install.bat
     )
     exit /b 0
   )
   if not exist "%WEASEL_ROOT%\plum\rime-install.bat" (
-    echo Error: neither rime-frost nor plum is available for data staging.
+    echo Error: neither qiwo-rime-data nor plum is available for data staging.
     goto error
   )
   copy %WEASEL_ROOT%\plum\rime-install.bat output\
@@ -323,6 +320,53 @@ rem ---------------------------------------------------------------------------
   exit /b
 
 rem ---------------------------------------------------------------------------
+rem Stage the bundled Rime data FLAT into output\data.
+rem
+rem output\data becomes $INSTDIR\data, which RimeWithWeasel.cpp publishes as
+rem librime's shared_data_dir. The data used to be copied into
+rem output\data\rime-frost\ instead - one level too deep for librime to resolve
+rem <data_dir>\cn_dicts\base.dict.yaml - so init-frost had to copy the whole
+rem 153MB tree into %APPDATA%\Rime just to make the input method work. Staging
+rem it flat removes that duplication and lets init-frost seed only the user's
+rem own files.
+rem
+rem opencc is deliberately left to :build_opencc_data so the librime/rime-frost
+rem overlay order lives in one place.
+:stage_frost_shared_data
+  if not exist output\data mkdir output\data
+  copy /Y "%QIWO_FROST_ROOT%\*.yaml" output\data\ >nul
+  if errorlevel 1 exit /b 1
+  copy /Y "%QIWO_FROST_ROOT%\essay.txt" output\data\ >nul
+  if errorlevel 1 exit /b 1
+  if exist "%QIWO_FROST_ROOT%\custom_phrase.txt" copy /Y "%QIWO_FROST_ROOT%\custom_phrase.txt" output\data\ >nul
+  if exist "%QIWO_FROST_ROOT%\zh-moqi.gram" copy /Y "%QIWO_FROST_ROOT%\*.gram" output\data\ >nul
+  rem The bundled data is GPL-3.0, so its license text (GPL-3 section 4) and the
+  rem statement of modifications (section 5a) ship with it. ~50KB.
+  if exist "%QIWO_FROST_ROOT%\LICENSE" copy /Y "%QIWO_FROST_ROOT%\LICENSE" output\data\LICENSE.rime-data.txt >nul
+  if exist "%QIWO_FROST_ROOT%\QIWO-CHANGES.md" copy /Y "%QIWO_FROST_ROOT%\QIWO-CHANGES.md" output\data\ >nul
+  call :stage_frost_subdir cn_dicts
+  if errorlevel 1 exit /b 1
+  call :stage_frost_subdir cn_dicts_cell
+  if errorlevel 1 exit /b 1
+  call :stage_frost_subdir cn_dicts_common
+  if errorlevel 1 exit /b 1
+  call :stage_frost_subdir cn_dicts_wb
+  if errorlevel 1 exit /b 1
+  call :stage_frost_subdir en_dicts
+  if errorlevel 1 exit /b 1
+  call :stage_frost_subdir lua
+  if errorlevel 1 exit /b 1
+  exit /b 0
+
+rem ---------------------------------------------------------------------------
+rem %1 : subdirectory of the bundled Rime data to stage into output\data
+:stage_frost_subdir
+  if not exist "%QIWO_FROST_ROOT%\%~1" exit /b 0
+  xcopy /E /I /Y /Q "%QIWO_FROST_ROOT%\%~1" "output\data\%~1" >nul
+  if errorlevel 1 exit /b 1
+  exit /b 0
+
+rem ---------------------------------------------------------------------------
 :build_opencc_data
   if not exist %WEASEL_ROOT%\librime\share\opencc\TSCharacters.ocd2 (
     cd %WEASEL_ROOT%\librime
@@ -331,8 +375,18 @@ rem ---------------------------------------------------------------------------
   )
   cd %WEASEL_ROOT%
   if not exist output\data\opencc mkdir output\data\opencc
+  rem librime ships the standard OpenCC conversion data ...
   copy %WEASEL_ROOT%\librime\share\opencc\*.* output\data\opencc\
   if errorlevel 1 goto error
+  rem ... and the bundled Rime data overlays it. rime-frost carries a superset:
+  rem the same standard .ocd2/.json plus emoji, chinese_english, martian and the
+  rem moqi_chaifen tables that its schemas reference through opencc_config.
+  rem Those frost-only files never reached the installer before; they only
+  rem existed on a machine because init-frost copied them into %APPDATA%\Rime.
+  if exist "%QIWO_FROST_ROOT%\opencc" (
+    xcopy /E /I /Y /Q "%QIWO_FROST_ROOT%\opencc" "output\data\opencc" >nul
+    if errorlevel 1 goto error
+  )
   exit /b
 
 rem ---------------------------------------------------------------------------
@@ -365,8 +419,14 @@ rem ---------------------------------------------------------------------------
 :build_qiwo_input_format_target
   set QIWO_INPUT_FORMAT_TARGET=%~1
   set QIWO_INPUT_FORMAT_LIB_DIR=%~2
-  cargo rustc --manifest-path "%QIWO_INPUT_FORMAT_CORE%\Cargo.toml" -p qiwo-input-format --release --target %QIWO_INPUT_FORMAT_TARGET% -- --crate-type staticlib
-  if errorlevel 1 goto error
+  rem Run from the crate directory so its rust-toolchain.toml pin takes effect:
+  rem rustup selects the toolchain from the current directory, not from
+  rem --manifest-path.
+  pushd "%QIWO_INPUT_FORMAT_CORE%"
+  cargo rustc -p qiwo-input-format --release --target %QIWO_INPUT_FORMAT_TARGET% -- --crate-type staticlib
+  set QIWO_CARGO_RC=%ERRORLEVEL%
+  popd
+  if not "%QIWO_CARGO_RC%" == "0" goto error
   if not exist "%WEASEL_ROOT%\%QIWO_INPUT_FORMAT_LIB_DIR%" mkdir "%WEASEL_ROOT%\%QIWO_INPUT_FORMAT_LIB_DIR%"
   copy /Y "%QIWO_INPUT_FORMAT_CORE%\target\%QIWO_INPUT_FORMAT_TARGET%\release\qiwo_input_format.lib" "%WEASEL_ROOT%\%QIWO_INPUT_FORMAT_LIB_DIR%\"
   if errorlevel 1 goto error
@@ -382,23 +442,23 @@ rem ---------------------------------------------------------------------------
     echo qiwo-sync-core not found; skipping qiwo-rime-sync build.
     exit /b 0
   )
-  cargo build --release --manifest-path "%QIWO_SYNC_CORE%\Cargo.toml"
-  if errorlevel 1 goto error
+  rem Run from the crate directory so its rust-toolchain.toml pin takes effect;
+  rem see the note in :build_qiwo_input_format_target.
+  pushd "%QIWO_SYNC_CORE%"
+  cargo build --release
+  set QIWO_CARGO_RC=%ERRORLEVEL%
+  popd
+  if not "%QIWO_CARGO_RC%" == "0" goto error
   if not exist "%WEASEL_ROOT%\output\qiwo-sync" mkdir "%WEASEL_ROOT%\output\qiwo-sync"
   copy /Y "%QIWO_SYNC_CORE%\target\release\qiwo-rime-sync.exe" "%WEASEL_ROOT%\output\qiwo-sync\"
   if errorlevel 1 goto error
   exit /b
 
 rem ---------------------------------------------------------------------------
-:stage_qiwo_frost
-  if not exist "%QIWO_FROST_ROOT%\rime_frost.schema.yaml" (
-    echo rime-frost not found; skipping bundled rime-frost staging.
-    exit /b 0
-  )
-  if exist "%WEASEL_ROOT%\output\data\rime-frost" rd /s /q "%WEASEL_ROOT%\output\data\rime-frost"
-  robocopy "%QIWO_FROST_ROOT%" "%WEASEL_ROOT%\output\data\rime-frost" /E /XD .git
-  if %ERRORLEVEL% GTR 7 goto error
-  exit /b 0
+rem Removed: :stage_qiwo_frost used to robocopy the entire bundled data tree
+rem (including the 103MB others\ folder of dictionary-making raw material) into
+rem output\data\rime-frost\. :stage_frost_shared_data now stages only the
+rem runtime files, flat, where librime can actually read them.
 
 rem ---------------------------------------------------------------------------
 rem %1 : ARCH

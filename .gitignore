@@ -20,14 +20,23 @@ compile_commands.json
 /output/Win32/*.lib
 /output/*.exe
 /output/rime.dll
+# 上游这条是 weasel*.dll。品牌化改名成 qiwo*.dll 后规则失配，两个 TSF 模块
+# 被误提交进 a2bc79f。它们由 WeaselTSF 工程产出（vcxproj 的 OutputFile 就是
+# output\qiwo$(TargetExt)），build.bat 三个架构全建，不该进版本库。
+# qiwo*.dll 一并覆盖 build.bat 拷进来的 qiwoARM64X.dll。
 /output/weasel*.dll
+/output/qiwo*.dll
 /output/*.ime
 /output/*.txt
 /output/*.bat
-/output/data/essay.txt
-/output/data/opencc/
-/output/data/*.yaml
-/output/data/rime-frost/
+# output\data 整个是构建产物，只有 preview\ 里的配色截图是版本库内容。
+# 原先逐项列举（essay.txt / opencc\ / *.yaml / rime-frost\），在数据改为扁平
+# 落盘后就漏了一大片：cn_dicts* / en_dicts / lua / *.gram / custom_phrase.txt /
+# LICENSE.rime-data.txt / QIWO-CHANGES.md 全都没被忽略，一次 git add -A 就会
+# 把它们卷进来——qiwo*.dll 当初就是这么进的库。改成白名单式，
+# 以后 :stage_frost_shared_data 再加东西也不用同步改这里。
+/output/data/*
+!/output/data/preview/
 /output/qiwo-sync/
 /output/archives
 /include/glog
