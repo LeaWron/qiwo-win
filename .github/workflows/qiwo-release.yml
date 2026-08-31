@@ -35,3 +35,48 @@ jobs:
             --repo LeaWron/qiwo-releases `
             --title "齐我输入法 Windows $tag" `
             --notes "自动发布自 qiwo-win@${{ github.sha }}。安装后可通过内置「检查新版本」自动更新。"
+
+      - name: Update appcast
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"                      # win-v0.1.0
+          $short = $tag -replace '^win-v', ''                  # 0.1.0
+          $exe = Get-ChildItem output\archives\qiwo-*-installer.exe | Select-Object -First 1
+          # sparkle:version 需与安装包 VIProductVersion（四段）一致
+          $full = if ($exe.Name -match 'qiwo-([0-9.]+)-installer') { $Matches[1] } else { "$short.0" }
+          $pub = [DateTime]::UtcNow.ToString('R')
+          $url = "https://github.com/LeaWron/qiwo-releases/releases/download/$tag/$($exe.Name)"
+          git clone --depth 1 "https://x-access-token:$env:GH_TOKEN@github.com/LeaWron/qiwo-releases.git" relrepo
+          @"
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>【齐我输入法】更新频道</title>
+              <description>齐我输入法 Windows 端稳定版更新源</description>
+              <language>zh-cn</language>
+              <item>
+                <title>齐我输入法 $short</title>
+                <sparkle:releaseNotesLink>https://github.com/LeaWron/qiwo-releases/releases/tag/$tag</sparkle:releaseNotesLink>
+                <pubDate>$pub</pubDate>
+                <enclosure
+                  url="$url"
+                  sparkle:version="$full"
+                  sparkle:shortVersionString="$short"
+                  sparkle:os="windows"
+                  type="application/octet-stream" />
+              </item>
+            </channel>
+          </rss>
+          "@ -replace '(?m)^          ', '' | Set-Content -Encoding utf8 relrepo/appcast/win.xml
+          Copy-Item relrepo/appcast/win.xml relrepo/appcast/win-testing.xml
+          (Get-Content relrepo/appcast/win-testing.xml -Raw) -replace '稳定版更新源', '测试版更新源' |
+            Set-Content -Encoding utf8 relrepo/appcast/win-testing.xml
+          Push-Location relrepo
+          git config user.name "qiwo-ci"
+          git config user.email "ci@qiwo.invalid"
+          git add appcast
+          git commit -m "appcast: win $short"
+          git push
+          Pop-Location
