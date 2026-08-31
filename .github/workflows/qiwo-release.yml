@@ -1,0 +1,37 @@
+name: qiwo-release
+
+# 打 win-v* tag 时构建安装包并发布到公开分发仓 LeaWron/qiwo-releases。
+# 需要仓库 secret QIWO_RELEASES_TOKEN：fine-grained PAT，
+# 对 LeaWron/qiwo-releases 具 contents: write 权限。
+on:
+  push:
+    tags:
+      - "win-v*"
+
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Add Rust i686 target
+        run: rustup target add i686-pc-windows-msvc
+
+      - name: Build installer
+        shell: cmd
+        run: tools\qiwo-build-direct.cmd
+
+      - name: Publish to qiwo-releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.QIWO_RELEASES_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $exe = Get-ChildItem output\archives\qiwo-*-installer.exe | Select-Object -First 1
+          gh release create $tag $exe.FullName `
+            --repo LeaWron/qiwo-releases `
+            --title "齐我输入法 Windows $tag" `
+            --notes "自动发布自 qiwo-win@${{ github.sha }}。安装后可通过内置「检查新版本」自动更新。"
