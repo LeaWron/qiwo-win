@@ -419,8 +419,14 @@ rem ---------------------------------------------------------------------------
 :build_qiwo_input_format_target
   set QIWO_INPUT_FORMAT_TARGET=%~1
   set QIWO_INPUT_FORMAT_LIB_DIR=%~2
-  cargo rustc --manifest-path "%QIWO_INPUT_FORMAT_CORE%\Cargo.toml" -p qiwo-input-format --release --target %QIWO_INPUT_FORMAT_TARGET% -- --crate-type staticlib
-  if errorlevel 1 goto error
+  rem Run from the crate directory so its rust-toolchain.toml pin takes effect:
+  rem rustup selects the toolchain from the current directory, not from
+  rem --manifest-path.
+  pushd "%QIWO_INPUT_FORMAT_CORE%"
+  cargo rustc -p qiwo-input-format --release --target %QIWO_INPUT_FORMAT_TARGET% -- --crate-type staticlib
+  set QIWO_CARGO_RC=%ERRORLEVEL%
+  popd
+  if not "%QIWO_CARGO_RC%" == "0" goto error
   if not exist "%WEASEL_ROOT%\%QIWO_INPUT_FORMAT_LIB_DIR%" mkdir "%WEASEL_ROOT%\%QIWO_INPUT_FORMAT_LIB_DIR%"
   copy /Y "%QIWO_INPUT_FORMAT_CORE%\target\%QIWO_INPUT_FORMAT_TARGET%\release\qiwo_input_format.lib" "%WEASEL_ROOT%\%QIWO_INPUT_FORMAT_LIB_DIR%\"
   if errorlevel 1 goto error
@@ -436,8 +442,13 @@ rem ---------------------------------------------------------------------------
     echo qiwo-sync-core not found; skipping qiwo-rime-sync build.
     exit /b 0
   )
-  cargo build --release --manifest-path "%QIWO_SYNC_CORE%\Cargo.toml"
-  if errorlevel 1 goto error
+  rem Run from the crate directory so its rust-toolchain.toml pin takes effect;
+  rem see the note in :build_qiwo_input_format_target.
+  pushd "%QIWO_SYNC_CORE%"
+  cargo build --release
+  set QIWO_CARGO_RC=%ERRORLEVEL%
+  popd
+  if not "%QIWO_CARGO_RC%" == "0" goto error
   if not exist "%WEASEL_ROOT%\output\qiwo-sync" mkdir "%WEASEL_ROOT%\output\qiwo-sync"
   copy /Y "%QIWO_SYNC_CORE%\target\release\qiwo-rime-sync.exe" "%WEASEL_ROOT%\output\qiwo-sync\"
   if errorlevel 1 goto error
