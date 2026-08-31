@@ -58,7 +58,8 @@ void RequireNotContains(const std::string& haystack,
 // 单独处理（要先叠加 librime 自带的那份），tools/ 与 .github/ 是数据仓自己的
 // 校验脚本和 CI，都不该进分发。
 void RequireStagedSubdirsCoverTheDataRepo(const std::filesystem::path& root,
-                                          const std::string& build_bat) {
+                                          const std::string& build_bat,
+                                          const std::string& install_nsi) {
   const auto data_dir = root / "qiwo-rime-data";
   if (!std::filesystem::exists(data_dir / "rime_frost.schema.yaml")) {
     // 子模块未初始化（本机克隆常态）。CI 用 submodules: true，那里会真正校验。
@@ -89,6 +90,13 @@ void RequireStagedSubdirsCoverTheDataRepo(const std::filesystem::path& root,
                     "build.bat does not stage bundled data directory '" + name +
                         "'; the other three platforms copy the whole tree, so "
                         "only Windows would ship an incomplete data set");
+    // 同一份白名单在 Windows 上有两处：build.bat 负责暂存到 output\data，
+    // install.nsi 负责把它打进安装包。漏了后者的话数据在构建产物里有、在用户
+    // 装到的东西里没有。
+    RequireContains(install_nsi, "SetOutPath $INSTDIR" + std::string(1, 92) +
+                                     "data" + std::string(1, 92) + name,
+                    "install.nsi does not package bundled data directory '" +
+                        name + "'");
   }
 }
 
@@ -199,7 +207,20 @@ int main() {
   RequireNotContains(build_bat, "call :stage_qiwo_frost",
                      "The nested rime-frost staging step is gone");
 
-  RequireStagedSubdirsCoverTheDataRepo(root, build_bat);
+  const auto install_nsi = ReadFile(root / "output" / "install.nsi");
+  RequireStagedSubdirsCoverTheDataRepo(root, build_bat, install_nsi);
+
+  // GPL-3 §4/§5(a)：内置数据的许可证与改动声明必须随安装包分发。
+  // build.bat 把 LICENSE 拷成 LICENSE.rime-data.txt、QIWO-CHANGES.md 原样拷，
+  // install.nsi 靠 data\*.txt 与 data\*.md 兜住它们。
+  RequireContains(build_bat, "LICENSE.rime-data.txt",
+                  "Batch stages the bundled data license");
+  RequireContains(build_bat, "QIWO-CHANGES.md",
+                  "Batch stages the statement of modifications");
+  RequireContains(install_nsi, R"(File /nonfatal "data\*.txt")",
+                  "Installer packages the bundled data license");
+  RequireContains(install_nsi, R"(File /nonfatal "data\*.md")",
+                  "Installer packages the statement of modifications");
 
   return 0;
 }
