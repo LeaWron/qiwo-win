@@ -26,21 +26,6 @@
 
 namespace {
 
-struct QiwoYamlPatchEntry {
-  const char* needle;
-  const char* entry;
-};
-
-const QiwoYamlPatchEntry kDefaultCustomPatchEntries[] = {
-    {"switcher/hotkeys/@next: F4", "  switcher/hotkeys/@next: F4"},
-    {"switcher/save_options/@next: auto_commit_spacing",
-     "  switcher/save_options/@next: auto_commit_spacing"},
-};
-
-static std::string AppendYamlPatchEntries(
-    const std::string& content,
-    const std::vector<std::string>& entries);
-
 static std::filesystem::path InstallDir() {
   WCHAR exe_path[MAX_PATH] = {0};
   GetModuleFileNameW(GetModuleHandle(NULL), exe_path, _countof(exe_path));
@@ -235,100 +220,6 @@ static std::wstring CommonQiwoArgs(
   return args;
 }
 
-static bool EnsureDefaultCustomYaml() {
-  std::filesystem::path file_path =
-      WeaselUserDataPath() / L"default.custom.yaml";
-  if (std::filesystem::exists(file_path) &&
-      std::filesystem::file_size(file_path) > 0) {
-    std::ifstream in(file_path, std::ios::binary);
-    if (!in) {
-      return false;
-    }
-
-    std::stringstream buffer;
-    buffer << in.rdbuf();
-    auto content = buffer.str();
-    std::vector<std::string> missing_entries;
-    for (const auto& entry : kDefaultCustomPatchEntries) {
-      if (content.find(entry.needle) == std::string::npos) {
-        missing_entries.push_back(entry.entry);
-      }
-    }
-    if (missing_entries.empty()) {
-      return true;
-    }
-
-    std::ofstream out(file_path, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return false;
-    }
-    out << AppendYamlPatchEntries(content, missing_entries);
-    return true;
-  }
-
-  std::ofstream out(file_path, std::ios::trunc);
-  if (!out) {
-    return false;
-  }
-
-  out << "patch:\n"
-      << "  schema_list:\n"
-      << "    - schema: rime_frost\n"
-      << "  switcher/hotkeys/@next: F4\n"
-      << "  switcher/save_options/@next: auto_commit_spacing\n";
-  return true;
-}
-
-static std::string AppendYamlPatchEntries(
-    const std::string& content,
-    const std::vector<std::string>& entries) {
-  std::vector<std::string> lines;
-  std::stringstream input(content);
-  std::string line;
-  while (std::getline(input, line)) {
-    if (!line.empty() && line.back() == '\r') {
-      line.pop_back();
-    }
-    lines.push_back(line);
-  }
-
-  auto patch_it = std::find(lines.begin(), lines.end(), "patch:");
-  if (patch_it == lines.end()) {
-    std::string output = content;
-    if (!output.empty() && output.back() != '\n') {
-      output.push_back('\n');
-    }
-    if (!output.empty()) {
-      output.push_back('\n');
-    }
-    output += "patch:\n";
-    for (const auto& entry : entries) {
-      output += entry;
-      if (entry.empty() || entry.back() != '\n') {
-        output.push_back('\n');
-      }
-    }
-    return output;
-  }
-
-  auto insertion_it = lines.end();
-  for (auto it = std::next(patch_it); it != lines.end(); ++it) {
-    if (!it->empty() && (*it)[0] != ' ' && (*it)[0] != '\t' &&
-        (*it)[0] != '#') {
-      insertion_it = it;
-      break;
-    }
-  }
-
-  lines.insert(insertion_it, entries.begin(), entries.end());
-
-  std::string output;
-  for (const auto& output_line : lines) {
-    output += output_line;
-    output.push_back('\n');
-  }
-  return output;
-}
 
 static void CreateFileIfNotExist(std::string filename) {
   std::filesystem::path file_path = WeaselUserDataPath() / u8tow(filename);
@@ -343,7 +234,12 @@ static void CreateFileIfNotExist(std::string filename) {
 }  // namespace
 
 Configurator::Configurator() {
-  EnsureDefaultCustomYaml();
+  // Qiwo's switcher hotkey and the auto_commit_spacing switch now ship in the
+  // bundled data (qiwo-rime-data's default.yaml and schema files) instead of
+  // being spliced into the user's default.custom.yaml. Splicing destroyed
+  // hand-edited configs: `patch: # comment` did not match the anchor, so a
+  // second top-level `patch:` key was appended and yaml-cpp kept only the last
+  // one, silently discarding the user's schema_list.
   CreateFileIfNotExist("weasel.custom.yaml");
 }
 
@@ -701,8 +597,6 @@ int Configurator::SyncSettings() {
 }
 
 int Configurator::InitFrost() {
-  EnsureDefaultCustomYaml();
-
   auto sync_tool = QiwoSyncToolPath();
   if (!std::filesystem::exists(sync_tool)) {
     LOG(WARNING) << "qiwo-rime-sync.exe not found; skipping rime-frost init.";

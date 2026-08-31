@@ -93,35 +93,61 @@ int main() {
                   "TSF passes before-cursor context to formatter");
   RequireContains(edit_session, "GetTextAfterComposition",
                   "TSF passes after-cursor context to formatter");
+  // The switcher hotkey and the auto_commit_spacing switch now ship in the
+  // bundled data instead of being spliced into the user's default.custom.yaml.
+  // Splicing destroyed hand-edited configs: `patch: # comment` did not match the
+  // anchor, so a second top-level `patch:` key was appended and yaml-cpp kept
+  // only the last one, discarding the user's schema_list.
   const auto deployer_configurator =
       ReadFile(root / "WeaselDeployer" / "Configurator.cpp");
-  RequireContains(deployer_configurator, "switcher/hotkeys/@next: F4",
-                  "Default custom YAML includes F4 switcher hotkey patch");
-  RequireContains(deployer_configurator,
-                  "switcher/save_options/@next: auto_commit_spacing",
-                  "Default custom YAML persists auto spacing switcher option");
-  RequireContains(deployer_configurator, "AppendYamlPatchEntries",
-                  "Default custom YAML merges missing Qiwo patches");
-  RequireNotContains(deployer_configurator, "file_size(file_path) > 0) {\n    return true;",
-                     "Default custom YAML must not skip non-empty files");
-  RequireContains(gitmodules, "path = rime-frost",
-                  "rime-frost submodule path");
-  RequireContains(gitmodules, "gaboolic/rime-frost.git",
-                  "rime-frost submodule URL");
+  RequireNotContains(deployer_configurator, "AppendYamlPatchEntries",
+                     "Deployer must not splice YAML into user config");
+  RequireNotContains(deployer_configurator, "EnsureDefaultCustomYaml",
+                     "Deployer must not rewrite default.custom.yaml");
+  RequireNotContains(deployer_configurator, "switcher/hotkeys/@next",
+                     "Switcher hotkey belongs to the bundled data");
+  RequireNotContains(deployer_configurator, "switcher/save_options/@next",
+                     "Save option belongs to the bundled data");
+
+  // ... and the bundled data is what must carry them.
+  const auto frost_default =
+      ReadFile(root / "qiwo-rime-data" / "default.yaml");
+  RequireContains(frost_default, "- F4",
+                  "Bundled default.yaml adds the F4 switcher hotkey");
+  RequireContains(frost_default, "- auto_commit_spacing",
+                  "Bundled default.yaml persists the auto spacing option");
+  const auto frost_schema =
+      ReadFile(root / "qiwo-rime-data" / "rime_frost.schema.yaml");
+  RequireContains(frost_schema, "- name: auto_commit_spacing",
+                  "Bundled schema declares the auto spacing switch");
+
+  RequireContains(gitmodules, "path = qiwo-rime-data",
+                  "qiwo-rime-data submodule path");
+  RequireContains(gitmodules, "LeaWron/qiwo-rime-data.git",
+                  "qiwo-rime-data submodule URL");
+  RequireNotContains(gitmodules, "gaboolic/rime-frost.git",
+                     "upstream rime-frost is consumed through qiwo-rime-data");
   RequireContains(build_bat,
-                  R"(set QIWO_FROST_ROOT=%WEASEL_ROOT%\rime-frost)",
-                  "Default batch frost root");
-  RequireContains(build_bat, "submodule update --init rime-frost",
-                  "Batch initializes rime-frost submodule");
+                  R"(set QIWO_FROST_ROOT=%WEASEL_ROOT%\qiwo-rime-data)",
+                  "Default batch data root");
+  RequireContains(build_bat, "submodule update --init qiwo-rime-data",
+                  "Batch initializes the data submodule");
   RequireContains(build_qiwo_ps1,
-                  R"($WeaselRoot "rime-frost")",
-                  "PowerShell frost root");
-  RequireContains(build_qiwo_ps1, "submodule update --init rime-frost",
-                  "PowerShell initializes rime-frost submodule");
+                  R"($WeaselRoot "qiwo-rime-data")",
+                  "PowerShell data root");
+  RequireContains(build_qiwo_ps1, "submodule update --init qiwo-rime-data",
+                  "PowerShell initializes the data submodule");
   RequireNotContains(build_bat, "qiwo-ibusr\\rime-frost",
-                     "Batch frost root must not depend on Linux repository");
+                     "Batch data root must not depend on Linux repository");
   RequireNotContains(build_qiwo_ps1, "qiwo-ibusr/rime-frost",
-                     "PowerShell frost root must not depend on Linux repository");
+                     "PowerShell data root must not depend on Linux repository");
+
+  // The bundled data is staged flat into the shared data directory; nesting it
+  // one level deeper is what forced init-frost to copy 153MB into %APPDATA%.
+  RequireContains(build_bat, ":stage_frost_shared_data",
+                  "Batch stages the bundled data flat");
+  RequireNotContains(build_bat, "call :stage_qiwo_frost",
+                     "The nested rime-frost staging step is gone");
 
   return 0;
 }
