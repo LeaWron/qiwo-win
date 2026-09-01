@@ -257,11 +257,13 @@ static bool RunRimeDeployConfigFile(RimeApi* rime,
 }
 
 static bool ApplyRimeSyncResults(RimeApi* rime, const char* stage) {
-  bool ok = true;
-  ok = RunRimeSyncUserData(rime, stage) && ok;
-  ok = RunRimeDeploy(rime, stage) && ok;
-  ok = RunRimeDeployConfigFile(rime, "weasel.yaml", "config_version", stage) &&
-       ok;
+  // 只有用户词典导入（sync_user_data）失败才判整体失败。deploy 返回
+  // False 常常只是个别方案编译失败——跨端同步的配置会引用本机数据层
+  // 没有的方案（如遗留的 luna_pinyin 缺 pinyin 资源），这是常态而非
+  // 事故；部署问题已有 ERROR 日志留痕，主方案真损坏用户输入时立即可感知
+  const bool ok = RunRimeSyncUserData(rime, stage);
+  RunRimeDeploy(rime, stage);
+  RunRimeDeployConfigFile(rime, "weasel.yaml", "config_version", stage);
   return ok;
 }
 
