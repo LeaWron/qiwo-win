@@ -293,6 +293,17 @@ jobs:
           path: output/archives/qiwo-*-installer.exe
           if-no-files-found: error
 
+      # 发布说明从两个 tag 之间的提交自动生成。此前是一句写死的
+      # 「自动发布自 qiwo-win@<sha>。安装后可通过内置「检查新版本」自动更新。」
+      # ——用户从里面看不出这版改了什么，不如不写。
+      - name: Generate release notes
+        shell: bash
+        run: |
+          bash tools/release-notes.sh "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}" \
+            > "${RUNNER_TEMP}/release-notes.md"
+          echo '--- 生成的发布说明 ---'
+          cat "${RUNNER_TEMP}/release-notes.md"
+
       - name: Publish to qiwo-releases
         shell: pwsh
         env:
@@ -307,7 +318,7 @@ jobs:
           gh release create $tag $exe.FullName `
             --repo LeaWron/qiwo-releases `
             --title "齐我输入法 Windows $tag" `
-            --notes "自动发布自 qiwo-win@${{ github.sha }}。安装后可通过内置「检查新版本」自动更新。"
+            --notes-file (Join-Path $env:RUNNER_TEMP "release-notes.md")
 
       - name: Update appcast
         shell: pwsh
