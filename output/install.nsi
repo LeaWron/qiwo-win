@@ -22,7 +22,10 @@ Unicode true
 !define WEASEL_BUILD 0
 !endif
 
-!define WEASEL_ROOT $INSTDIR\qiwo-${WEASEL_VERSION}
+; 固定子目录（不带版本）：配合 TSF DLL 改名让位实现原地升级——
+; WinSparkle 重启路径恒定、不再积累旧版本目录（升级链自动迁移：
+; 注册表 InstallDir 记的是基目录，旧 qiwo-X.Y.Z 子目录由升级流程清理）
+!define WEASEL_ROOT $INSTDIR\qiwo
 !define REG_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Qiwo"
 
 ; The name of the installer
@@ -398,7 +401,10 @@ program_files:
   ; Write autorun key
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "QiwoServer" "$INSTDIR\QiwoServer.exe"
   ; Start WeaselServer
-  Exec "$INSTDIR\QiwoServer.exe"
+  ; 经 explorer 代理启动：安装器为提升进程，直接 Exec 会让服务继承管理员
+  ; 令牌（普通权限查/杀不动，且与桌面会话隔离怪癖多）；explorer 中转后
+  ; 服务以普通桌面权限运行
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\QiwoServer.exe"' 
 
   ; option CheckForUpdates
   IfSilent DisableAutoCheckUpdate
