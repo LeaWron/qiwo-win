@@ -25,6 +25,15 @@ set -euo pipefail
 TAG="${1:?用法: release-notes.sh <tag>}"
 REPO_SLUG="${2:-}"   # 可选，形如 LeaWron/qiwo-win，用于生成对比链接
 
+# TAG 必须真的存在。CI 里它一定在（工作流就是被这个 tag 推起来的），但本地
+# 试跑或浅克隆时可能没有——那时 git log "$TAG" 会喷一串错误再产出垃圾说明。
+if ! git rev-parse --verify --quiet "${TAG}^{commit}" >/dev/null; then
+  echo "release-notes: tag ${TAG} 不存在，改用 HEAD 生成" >&2
+  TAG_REV="HEAD"
+else
+  TAG_REV="$TAG"
+fi
+
 # 同一端的上一个 tag。tag 形如 <端>-v<版本>，按版本序而不是时间序取——
 # 补发旧版本时时间序会给出错误的基线。
 prefix="${TAG%%v*}"
@@ -37,10 +46,10 @@ prev="$(git tag -l "${prefix}v*" --sort=-v:refname |
         awk -v t="$TAG" 'found { print; exit } $0 == t { found = 1 }' || true)"
 
 if [ -n "$prev" ]; then
-  range="${prev}..${TAG}"
+  range="${prev}..${TAG_REV}"
 else
   # 首个发布：没有基线可比，取全部历史
-  range="$TAG"
+  range="$TAG_REV"
 fi
 
 breaking=""
