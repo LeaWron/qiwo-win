@@ -257,6 +257,14 @@ jobs:
             Write-Warning "fetch companion portable failed: $_"
           }
 
+      - name: Diag resource files
+        shell: pwsh
+        run: |
+          Write-Host "resource.h 40018:" (Select-String -Path include/resource.h -Pattern QIWO_COMPANION | Measure-Object).Count
+          $b = [System.IO.File]::ReadAllBytes('WeaselTSF/WeaselTSF.rc')[0..3]
+          Write-Host "WeaselTSF.rc head bytes:" (($b | ForEach-Object { $_.ToString('x2') }) -join ' ')
+          Write-Host "rc COMPANION refs:" (Select-String -Path WeaselTSF/WeaselTSF.rc -Pattern QIWO_COMPANION -Encoding unicode | Measure-Object).Count
+
       - name: Build data
         shell: pwsh
         run: .\build.bat data
