@@ -113,6 +113,23 @@ LangString LNKFORAPPFOLDER ${LANG_ENGLISH} "Qiwo App Folder"
 LangString LNKFORUPDATER ${LANG_ENGLISH} "Qiwo Check for Updates"
 LangString LNKFORSETUP ${LANG_ENGLISH} "Qiwo Installation Preference"
 LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Qiwo"
+; TSF DLL is loaded by every process with text input, so it can be neither
+; deleted nor overwritten in place. Windows does allow renaming a mapped DLL:
+; move the old one aside and write the new file to the original path. New
+; processes pick up the new DLL immediately; already-running apps keep the old
+; mapping until they restart. No system reboot needed (same trick commercial
+; IMEs use). Only if even the rename fails do we fall back to the reboot flag.
+!macro RenameAwayDll _name
+  ${If} ${FileExists} "$INSTDIR\${_name}"
+    ClearErrors
+    Delete "$INSTDIR\${_name}.old"
+    Rename "$INSTDIR\${_name}" "$INSTDIR\${_name}.old"
+    ${If} ${Errors}
+      SetRebootFlag true
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 LangString CONFIRMATION ${LANG_ENGLISH} "Before installation, please uninstall the old version of Qiwo.$\n$\nPress 'OK' to remove the old version, or 'Cancel' to abort installation."
 LangString SYSTEMVERSIONNOTOK ${LANG_ENGLISH} "Your system not supported, minimium system required: Windows 8.1!"
 LangString AUTOCHKUPDATE ${LANG_ENGLISH} "Automatically check for updates?"
@@ -204,8 +221,6 @@ call_uninstaller:
   SetShellVarContext all
   Delete  "$SMPROGRAMS\$(DISPLAYNAME)\*.*"
   RMDir  "$SMPROGRAMS\$(DISPLAYNAME)"
-  ; Prompt reboot
-  SetRebootFlag true
   Sleep 800
 
 done:
@@ -241,6 +256,11 @@ Section "Qiwo"
   RMDir /r $TEMP\qiwo-backup
 
 program_files:
+  !insertmacro RenameAwayDll "qiwo.dll"
+  !insertmacro RenameAwayDll "qiwox64.dll"
+  !insertmacro RenameAwayDll "qiwoARM.dll"
+  !insertmacro RenameAwayDll "qiwoARM64.dll"
+  !insertmacro RenameAwayDll "qiwoARM64X.dll"
   File "LICENSE.txt"
   File "README.txt"
   File "7-zip-license.txt"
@@ -390,9 +410,13 @@ program_files:
   WriteRegStr HKCU "Software\Qiwo\Updates" "CheckForUpdates" "1"
   end:
 
-  ; Prompt reboot
-  StrCmp $0 "Upgrade" 0 +2
-  SetRebootFlag true
+  ; Old TSF DLLs renamed aside are still mapped by running apps; delete what
+  ; we can now and let Windows sweep the rest on the next natural reboot.
+  Delete /REBOOTOK "$INSTDIR\qiwo.dll.old"
+  Delete /REBOOTOK "$INSTDIR\qiwox64.dll.old"
+  Delete /REBOOTOK "$INSTDIR\qiwoARM.dll.old"
+  Delete /REBOOTOK "$INSTDIR\qiwoARM64.dll.old"
+  Delete /REBOOTOK "$INSTDIR\qiwoARM64X.dll.old"
 
 SectionEnd
 
