@@ -125,10 +125,17 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Qiwo"
 !macro RenameAwayDll _name
   ${If} ${FileExists} "$INSTDIR\${_name}"
     ClearErrors
-    Delete "$INSTDIR\${_name}.old"
-    Rename "$INSTDIR\${_name}" "$INSTDIR\${_name}.old"
+    ; Move aside to a unique temp name: a fixed .old target collides with the
+    ; still-locked leftover from the previous upgrade and falsely sets the
+    ; reboot flag (seen upgrading to 0.2.6). Temp files are swept on the next
+    ; natural reboot.
+    GetTempFileName $R9 "$INSTDIR"
+    Delete $R9
+    Rename "$INSTDIR\${_name}" $R9
     ${If} ${Errors}
       SetRebootFlag true
+    ${Else}
+      Delete /REBOOTOK $R9
     ${EndIf}
   ${EndIf}
 !macroend
@@ -424,14 +431,8 @@ program_files:
 
   ; Old TSF DLLs renamed aside are still mapped by running apps; delete what
   ; we can now and let Windows sweep the rest on the next natural reboot.
-  Delete /REBOOTOK "$INSTDIR\qiwo.dll.old"
-  Delete /REBOOTOK "$INSTDIR\qiwox64.dll.old"
-  Delete /REBOOTOK "$INSTDIR\qiwoARM.dll.old"
-  Delete /REBOOTOK "$INSTDIR\qiwoARM64.dll.old"
-  Delete /REBOOTOK "$INSTDIR\qiwoARM64X.dll.old"
-  Delete /REBOOTOK "$INSTDIR\QiwoServer.exe.old"
-  Delete /REBOOTOK "$INSTDIR\QiwoDeployer.exe.old"
-  Delete /REBOOTOK "$INSTDIR\qiwo-companion.exe.old"
+  Delete /REBOOTOK "$INSTDIR\*.old"
+  Delete /REBOOTOK "$INSTDIR\ns*.tmp"
 
 SectionEnd
 
