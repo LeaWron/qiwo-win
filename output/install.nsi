@@ -189,6 +189,7 @@ uninst:
 
 call_uninstaller:
   ExecWait '"$R1\QiwoServer.exe" /quit'
+  Sleep 2500
   ExecWait '"$R1\QiwoSetup.exe" /u'
   ; Remove registry keys
   DeleteRegKey HKLM SOFTWARE\Qiwo
@@ -264,6 +265,11 @@ program_files:
   !insertmacro RenameAwayDll "qiwoARM.dll"
   !insertmacro RenameAwayDll "qiwoARM64.dll"
   !insertmacro RenameAwayDll "qiwoARM64X.dll"
+  ; exe 同样可能被未及退出的旧进程占用（实证：WinSparkle 更新流程中
+  ; /quit 与文件覆盖存在竞态，QiwoServer.exe 覆盖静默失败致版本不一致）
+  !insertmacro RenameAwayDll "QiwoServer.exe"
+  !insertmacro RenameAwayDll "QiwoDeployer.exe"
+  !insertmacro RenameAwayDll "qiwo-companion.exe"
   File "LICENSE.txt"
   File "README.txt"
   File "7-zip-license.txt"
@@ -423,6 +429,9 @@ program_files:
   Delete /REBOOTOK "$INSTDIR\qiwoARM.dll.old"
   Delete /REBOOTOK "$INSTDIR\qiwoARM64.dll.old"
   Delete /REBOOTOK "$INSTDIR\qiwoARM64X.dll.old"
+  Delete /REBOOTOK "$INSTDIR\QiwoServer.exe.old"
+  Delete /REBOOTOK "$INSTDIR\QiwoDeployer.exe.old"
+  Delete /REBOOTOK "$INSTDIR\qiwo-companion.exe.old"
 
 SectionEnd
 
