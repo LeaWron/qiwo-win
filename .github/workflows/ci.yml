@@ -273,6 +273,15 @@ jobs:
           key: ${{ runner.os }}-rime-assets-${{ needs.prepare-assets.outputs.rime-tag }}
           fail-on-cache-miss: true
 
+      - name: Restore repo headers over cached assets
+        shell: pwsh
+        run: |
+          # assets 缓存的 path 含整个 include\ 目录，恢复时会用建缓存当天的
+          # 旧仓库头（如 resource.h）覆盖 checkout 的新版——曾致 WeaselTSF.rc
+          # 报 RC2104 找不到新增菜单 ID。此处把 tracked 头强制还原为本提交
+          # 版本；librime 下载头为 untracked 不受影响
+          git checkout -- include/
+
       - name: Create rime-frost placeholder
         shell: pwsh
         run: |
