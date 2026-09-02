@@ -52,6 +52,17 @@ else
   range="$TAG_REV"
 fi
 
+# fork 仓里的 master 是纯上游镜像（qiwo-android 的就是 fcitx5-android），不含
+# 任何 Qiwo 改动，它可达的提交不该出现在说明里。android-v0.2.2 第一次发布时
+# 上一个 tag 不在仓里，范围退成了全历史，上游两千多条提交全倒了进去（2029 行）
+# ——正是这个脚本要消灭的那种没营养的说明，换了个形态。
+# win/lin/mac 没有 master 分支，这里为空，行为不变。
+# 用字符串而不是数组：macOS runner 的 bash 是 3.2，set -u 下展开空数组会报错。
+exclude=""
+if git rev-parse --verify --quiet "origin/master^{commit}" >/dev/null; then
+  exclude="^origin/master"
+fi
+
 breaking=""
 feat=""
 fix=""
@@ -106,7 +117,7 @@ while IFS=$'' read -r -d $'' subject body; do
     ci|chore|test|docs|build|style|refactor) ;;   # 内部改动，不进发布说明
     *)    other="${other}${line}"$'\n' ;;
   esac
-done < <(git log --no-merges --format="%s%x1f%b%x1e" "$range")
+done < <(git log --no-merges --format="%s%x1f%b%x1e" "$range" $exclude)
 
 body_out=""
 
@@ -130,7 +141,7 @@ add_section '其他' "$other"
 if [ -z "$body_out" ]; then
   # 过滤后什么都不剩（比如这一版只有 CI 与构建改动）。发一份空说明毫无意义，
   # 退回列出全部提交主题。
-  body_out="### 本次改动"$'\n\n'"$(git log --no-merges --format='- %s' "$range")"$'\n'
+  body_out="### 本次改动"$'\n\n'"$(git log --no-merges --format='- %s' "$range" $exclude)"$'\n'
 fi
 
 printf '%s\n' "$body_out"
