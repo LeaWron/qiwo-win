@@ -286,6 +286,20 @@ jobs:
           New-Item -ItemType Directory -Force -Path .\output\archives
           .\build.bat arm64 installer
 
+      - name: Assert installer contents
+        shell: pwsh
+        run: |
+          # 每一项都对应一个真实翻过车的缺口：weasel.yaml 缺失=新装机器无
+          # 候选框；companion 缺失=托盘「齐我助手」退化开下载页
+          $exe = (Get-ChildItem output/archives/qiwo-*-installer.exe | Select-Object -First 1).FullName
+          $list = & output/7z.exe l $exe | Out-String
+          foreach ($f in 'weasel.yaml', 'default.yaml', 'qiwo-companion.exe', 'punctuation.yaml') {
+            if ($list -notmatch [regex]::Escape($f)) {
+              Write-Error ("installer missing: " + $f)
+            }
+          }
+          Write-Host "installer content assertions passed"
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
