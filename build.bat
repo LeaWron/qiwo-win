@@ -330,7 +330,7 @@ rem 153MB tree into %APPDATA%\Rime just to make the input method work. Staging
 rem it flat removes that duplication and lets init-frost seed only the user's
 rem own files.
 rem
-rem opencc is deliberately left to :build_opencc_data so the librime/rime-frost
+rem opencc: standard set comes from librime, the bundled superset is overlaid
 rem overlay order lives in one place.
 :stage_frost_shared_data
   if not exist output\data mkdir output\data
@@ -355,6 +355,11 @@ rem overlay order lives in one place.
   call :stage_frost_subdir en_dicts
   if errorlevel 1 exit /b 1
   call :stage_frost_subdir lua
+  if errorlevel 1 exit /b 1
+  rem opencc: librime ships the standard set (via get-rime / CI cache); the
+  rem bundled data carries a superset (emoji / chinese_english / martian /
+  rem moqi_chaifen) and overlays it. Same-name files are byte-identical.
+  call :stage_frost_subdir opencc
   if errorlevel 1 exit /b 1
   exit /b 0
 

@@ -293,7 +293,7 @@ jobs:
           # 候选框；companion 缺失=托盘「齐我助手」退化开下载页
           $exe = (Get-ChildItem output/archives/qiwo-*-installer.exe | Select-Object -First 1).FullName
           $list = & output/7z.exe l $exe | Out-String
-          foreach ($f in 'weasel.yaml', 'default.yaml', 'qiwo-companion.exe', 'punctuation.yaml') {
+          foreach ($f in 'weasel.yaml', 'default.yaml', 'qiwo-companion.exe', 'punctuation.yaml', 'emoji.json') {
             if ($list -notmatch [regex]::Escape($f)) {
               Write-Error ("installer missing: " + $f)
             }
