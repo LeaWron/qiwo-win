@@ -122,6 +122,11 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Qiwo"
 ; processes pick up the new DLL immediately; already-running apps keep the old
 ; mapping until they restart. No system reboot needed (same trick commercial
 ; IMEs use). Only if even the rename fails do we fall back to the reboot flag.
+; set to 1 only when a move-aside genuinely fails (the one case a reboot
+; really is needed); Delete /REBOOTOK on locked leftovers also raises the
+; NSIS reboot flag, which we clear at the end of the install section.
+Var QiwoNeedReboot
+
 !macro RenameAwayDll _name
   ${If} ${FileExists} "$INSTDIR\${_name}"
     ClearErrors
@@ -133,6 +138,7 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Qiwo"
     Delete $R9
     Rename "$INSTDIR\${_name}" $R9
     ${If} ${Errors}
+      StrCpy $QiwoNeedReboot "1"
       SetRebootFlag true
     ${Else}
       Delete /REBOOTOK $R9
@@ -433,6 +439,11 @@ program_files:
   ; we can now and let Windows sweep the rest on the next natural reboot.
   Delete /REBOOTOK "$INSTDIR\*.old"
   Delete /REBOOTOK "$INSTDIR\ns*.tmp"
+  ; Deferred deletes above set the reboot flag by themselves; the upgrade is
+  ; complete without a reboot unless a move-aside actually failed.
+  ${If} $QiwoNeedReboot != "1"
+    SetRebootFlag false
+  ${EndIf}
 
 SectionEnd
 
