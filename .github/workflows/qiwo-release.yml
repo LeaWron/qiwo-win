@@ -293,10 +293,16 @@ jobs:
           # 候选框；companion 缺失=托盘「齐我助手」退化开下载页
           $exe = (Get-ChildItem output/archives/qiwo-*-installer.exe | Select-Object -First 1).FullName
           $list = & output/7z.exe l $exe | Out-String
-          foreach ($f in 'weasel.yaml', 'default.yaml', 'qiwo-companion.exe', 'punctuation.yaml', 'emoji.json') {
+          foreach ($f in 'weasel.yaml', 'default.yaml', 'qiwo-companion.exe', 'punctuation.yaml', 'emoji.json', 'qiwo_platform.yaml', 'radical_fallback.lua', 'qiwo-rime-sync.exe') {
             if ($list -notmatch [regex]::Escape($f)) {
               Write-Error ("installer missing: " + $f)
             }
+          }
+          # 平台层必须是桌面版本：装进去的 qiwo_platform.yaml 若还是数据仓根目录的移动端
+          # 默认值，桌面就成了 fluid_editor（选词后还要回车）。
+          $platform = & output/7z.exe e -so $exe 'data\qiwo_platform.yaml' | Out-String
+          if ($platform -notmatch 'express_editor') {
+            Write-Error "qiwo_platform.yaml is not the desktop variant (express_editor)"
           }
           Write-Host "installer content assertions passed"
 

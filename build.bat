@@ -335,6 +335,9 @@ rem overlay order lives in one place.
 :stage_frost_shared_data
   if not exist output\data mkdir output\data
   copy /Y "%QIWO_FROST_ROOT%\*.yaml" output\data\ >nul
+  rem 平台层：桌面用 express_editor。数据仓根目录的 qiwo_platform.yaml 是移动端默认值（fluid），
+  rem 各方案 engine/processors 经 __include 引用它，缺失=方案编译失败；这里用桌面版本覆盖。
+  if exist "%QIWO_FROST_ROOT%\qiwo_platform.desktop.yaml" copy /Y "%QIWO_FROST_ROOT%\qiwo_platform.desktop.yaml" output\data\qiwo_platform.yaml >nul
   if errorlevel 1 exit /b 1
   copy /Y "%QIWO_FROST_ROOT%\essay.txt" output\data\ >nul
   if errorlevel 1 exit /b 1
