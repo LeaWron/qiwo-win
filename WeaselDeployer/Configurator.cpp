@@ -719,6 +719,11 @@ int Configurator::InitFrost() {
     if (!process_result.output.empty()) {
       LOG(ERROR) << wtou8(process_result.output);
     }
+  } else if (!process_result.output.empty()) {
+    // init-frost reports what it checked and, on an upgraded machine, which
+    // stale copies it moved out of the user directory. Keep that in the log
+    // so "why did my schema not update" can be answered after the fact.
+    LOG(INFO) << "rime-frost init: " << wtou8(process_result.output);
   }
   return ret;
 }
