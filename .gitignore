@@ -68,3 +68,6 @@ arm64x_wrapper/*.dll
 arm64x_wrapper/*.ime
 arm64x_wrapper/*.lib
 arm64x_wrapper/*.exp
+
+# weasel 前端 UI 配置随仓分发（无它则新装无候选框）
+!output/data/weasel.yaml

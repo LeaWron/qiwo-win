@@ -14,7 +14,7 @@ if not exist "%QIWO_FROST_ROOT%\rime_frost.schema.yaml" (
 
 if not defined VERSION_MAJOR set VERSION_MAJOR=0
 if not defined VERSION_MINOR set VERSION_MINOR=2
-if not defined VERSION_PATCH set VERSION_PATCH=7
+if not defined VERSION_PATCH set VERSION_PATCH=14
 
 if not defined WEASEL_VERSION set WEASEL_VERSION=%VERSION_MAJOR%.%VERSION_MINOR%.%VERSION_PATCH%
 if not defined WEASEL_BUILD set WEASEL_BUILD=0
@@ -330,11 +330,16 @@ rem 153MB tree into %APPDATA%\Rime just to make the input method work. Staging
 rem it flat removes that duplication and lets init-frost seed only the user's
 rem own files.
 rem
-rem opencc is deliberately left to :build_opencc_data so the librime/rime-frost
+rem opencc: standard set comes from librime, the bundled superset is overlaid
 rem overlay order lives in one place.
 :stage_frost_shared_data
   if not exist output\data mkdir output\data
   copy /Y "%QIWO_FROST_ROOT%\*.yaml" output\data\ >nul
+  rem Platform layer: desktop uses express_editor. The data repo's root qiwo_platform.yaml is the
+  rem mobile default (fluid_editor); every schema's engine/processors pulls the editor from it via
+  rem __include, and a missing file fails the schema build. Overlay the desktop variant here.
+  rem NOTE: keep this file pure ASCII -- cmd.exe misreads UTF-8 comments and derails later lines.
+  if exist "%QIWO_FROST_ROOT%\qiwo_platform.desktop.yaml" copy /Y "%QIWO_FROST_ROOT%\qiwo_platform.desktop.yaml" output\data\qiwo_platform.yaml >nul
   if errorlevel 1 exit /b 1
   copy /Y "%QIWO_FROST_ROOT%\essay.txt" output\data\ >nul
   if errorlevel 1 exit /b 1
@@ -355,6 +360,11 @@ rem overlay order lives in one place.
   call :stage_frost_subdir en_dicts
   if errorlevel 1 exit /b 1
   call :stage_frost_subdir lua
+  if errorlevel 1 exit /b 1
+  rem opencc: librime ships the standard set (via get-rime / CI cache); the
+  rem bundled data carries a superset (emoji / chinese_english / martian /
+  rem moqi_chaifen) and overlays it. Same-name files are byte-identical.
+  call :stage_frost_subdir opencc
   if errorlevel 1 exit /b 1
   exit /b 0
 
