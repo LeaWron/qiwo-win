@@ -245,26 +245,14 @@ jobs:
             Write-Error "tag win-v$tag 与 build.bat 版本 $ver 不一致；先改 build.bat 再打 tag"
           }
 
-      - name: Fetch companion portable
+      - name: Fetch pinned shared companion
         shell: pwsh
         run: |
-          # 从分发仓取最新助手便携版内置进安装包（qiwo-releases 公开，匿名可读）；
-          # 取不到仅告警——install.nsi 对该文件为 /nonfatal
-          try {
-            $rels = Invoke-RestMethod "https://api.github.com/repos/LeaWron/qiwo-releases/releases?per_page=50"
-            $latest = $rels | Where-Object { $_.tag_name -like 'companion-v*' } |
-              Sort-Object { [version]($_.tag_name -replace '^companion-v', '') } -Descending |
-              Select-Object -First 1
-            $asset = $latest.assets | Where-Object { $_.name -like '*_portable.exe' } | Select-Object -First 1
-            if ($asset) {
-              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile output/qiwo-companion.exe
-              Write-Host "companion bundled: $($asset.name) ($($latest.tag_name))"
-            } else {
-              Write-Warning "companion portable not found; installer will ship without it"
-            }
-          } catch {
-            Write-Warning "fetch companion portable failed: $_"
-          }
+          $ErrorActionPreference = 'Stop'
+          python tools/companion_release.py fetch --lock companion.lock.json --platform Windows --output companion-bin
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned shared companion validation failed' }
+          $version = (Get-Content companion.lock.json | ConvertFrom-Json).version
+          Copy-Item "companion-bin/qiwo-companion_${version}_portable.exe" output/qiwo-companion.exe
 
       - name: Diag resource files
         shell: pwsh
