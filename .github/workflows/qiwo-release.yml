@@ -274,6 +274,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path .\output\archives
           .\build.bat arm64 installer
 
+      - name: Verify native cleanup interface
+        run: python tools/test_cleanup_interface.py
+
       - name: Assert installer contents
         shell: pwsh
         run: |
