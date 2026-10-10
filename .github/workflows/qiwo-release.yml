@@ -274,6 +274,16 @@ jobs:
           New-Item -ItemType Directory -Force -Path .\output\archives
           .\build.bat arm64 installer
 
+      - name: Build native safe-sync runtime tester
+        shell: pwsh
+        run: |
+          & cmd /c "call env.bat && msbuild.exe test\TestWeaselIPC\TestWeaselIPC.vcxproj /p:SolutionDir=%CD%\ /p:Configuration=Release /p:Platform=Win32 /p:WindowsTargetPlatformVersion=$env:SDKVER"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Real Windows safe-sync runtime regression
+        shell: pwsh
+        run: python tools/test_safe_sync_runtime.py
+
       - name: Verify native cleanup interface
         run: python tools/test_cleanup_interface.py
 
