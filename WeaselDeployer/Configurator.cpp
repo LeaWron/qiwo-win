@@ -734,8 +734,8 @@ int Configurator::CleanupCapability() {
   auto tool = QiwoSyncToolPath();
   if (!std::filesystem::exists(tool)) return 1;
   auto result = RunProcess(tool, L"cleanup-capability");
-  if (result.exit_code || result.output.find(L"qiwo-cleanup-v1") != 0) return 1;
-  const char protocol[] = "qiwo-cleanup-v1\n";
+  if (result.exit_code || result.output.find(L"qiwo-cleanup-v2") != 0) return 1;
+  const char protocol[] = "qiwo-cleanup-v2\n";
   DWORD written = 0;
   return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), protocol, sizeof(protocol) - 1, &written, NULL) ? 0 : 1;
 }
