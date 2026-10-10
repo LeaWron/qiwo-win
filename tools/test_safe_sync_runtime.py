@@ -117,6 +117,17 @@ sort: by_weight
         assert state['pendingDeploy'][0]['path'] == 'qiwo_sync_test.custom.yaml'
         assert 'page_size: 5' in (user / 'build/qiwo_sync_test.schema.yaml').read_text(encoding='utf-8')
         assert '新词' in (user / 'sync/win-ci/qiwo_sync_test.userdb.txt').read_text(encoding='utf-8')
+        before_restart = (user / 'build/qiwo_sync_test.schema.yaml').stat().st_mtime_ns
+        process.terminate(); process.wait(timeout=10)
+        process = subprocess.Popen([str(server)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            if subprocess.run([str(deployer), '/sync-apply-capability'], capture_output=True, timeout=10).returncode == 0: break
+            time.sleep(.3)
+        else: raise AssertionError('Native service did not restart')
+        assert (user / 'build/qiwo_sync_test.schema.yaml').stat().st_mtime_ns == before_restart
+        state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
+        assert len(state['pendingDeploy']) == 1, 'Restart must preserve pending deployment'
         subprocess.run([str(deployer), '/deploy'], env=env, check=True, timeout=120)
         state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
         assert not state['pendingDeploy'], state
