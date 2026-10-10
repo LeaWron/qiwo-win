@@ -532,7 +532,7 @@ DWORD RimeWithWeaselHandler::SyncControl(DWORD operation) {
     return 2;
   }
   ++m_mergeCount;
-  if (!rime_api->sync_user_data()) { m_syncResult.store(3); return 3; }
+  if (!qiwo_rime_start_snapshot_merge(rime_api)) { m_syncResult.store(3); return 3; }
   m_session_status_map.clear();
   m_active_session = 0;
   // Never hold the IPC API mutex while waiting for the maintenance worker.
