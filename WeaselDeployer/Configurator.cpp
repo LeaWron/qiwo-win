@@ -728,3 +728,42 @@ int Configurator::InitFrost() {
   }
   return ret;
 }
+
+
+int Configurator::CleanupCapability() {
+  auto tool = QiwoSyncToolPath();
+  if (!std::filesystem::exists(tool)) return 1;
+  auto result = RunProcess(tool, L"cleanup-capability");
+  if (result.exit_code || result.output.find(L"qiwo-cleanup-v1") != 0) return 1;
+  const char protocol[] = "qiwo-cleanup-v1\n";
+  DWORD written = 0;
+  return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), protocol, sizeof(protocol) - 1, &written, NULL) ? 0 : 1;
+}
+
+int Configurator::CleanupResiduals(const std::wstring& id) {
+  if (id.size() != 64 || id.find_first_not_of(L"0123456789abcdef") != std::wstring::npos) return 3;
+  HANDLE gate = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
+  if (!gate) return 1;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(gate); return 1; }
+  weasel::Client client;
+  if (!client.Connect()) { CloseHandle(gate); return 1; }
+  int result = 1;
+  try {
+    auto settings = LoadQiwoWebDavSettings();
+    auto url = BuildQiwoRemoteUrl(settings);
+    auto tool = QiwoSyncToolPath();
+    if (!url.empty() && std::filesystem::exists(tool)) {
+      std::wstring args = L"cleanup-residuals ";
+      args += CommonQiwoArgs(settings.device_id);
+      args += L" --remote-url " + QuoteArg(url);
+      if (!settings.username.empty()) args += L" --username " + QuoteArg(settings.username);
+      auto previous = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
+      if (!settings.password.empty()) SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", settings.password.c_str());
+      args += L" --password-env QIWO_WEBDAV_PASSWORD --request-id " + id;
+      result = RunProcess(tool, args).exit_code;
+      SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", previous.empty() ? NULL : previous.c_str());
+    }
+  } catch (...) { result = 1; }
+  CloseHandle(gate);
+  return result;
+}

@@ -15,6 +15,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
                        LPTSTR lpCmdLine,
                        int nCmdShow) {
   UNREFERENCED_PARAMETER(hPrevInstance);
+  if (!wcscmp(lpCmdLine, L"/cleanup-capability")) return Configurator::CleanupCapability();
 
   LANGID langId = get_language_id();
   SetThreadUILanguage(langId);
@@ -41,7 +42,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
 
   int ret = 0;
 
-  bool needs_mutex =
+  bool needs_mutex = !wcsncmp(lpCmdLine, L"/cleanup ", 9) ||
       !wcscmp(L"/deploy", lpCmdLine) || !wcscmp(L"/sync", lpCmdLine) ||
       !wcscmp(L"/sync-user-dict", lpCmdLine) || !wcscmp(L"/install", lpCmdLine);
 
@@ -68,6 +69,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
 
 static int Run(LPTSTR lpCmdLine) {
   Configurator configurator;
+  if (!wcsncmp(lpCmdLine, L"/cleanup ", 9)) return configurator.CleanupResiduals(lpCmdLine + 9);
   configurator.Initialize();
 
   if (!wcscmp(L"/?", lpCmdLine) || !wcscmp(L"/help", lpCmdLine)) {

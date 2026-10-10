@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 class UIStyleSettings;
 
@@ -13,6 +14,8 @@ class Configurator {
   int SyncUserData();
   int SyncUserDict();
   int SyncSettings();
+  int CleanupResiduals(const std::wstring& id);
+  static int CleanupCapability();
 
  private:
   int InitFrost();
