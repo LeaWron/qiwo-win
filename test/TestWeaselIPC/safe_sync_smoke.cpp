@@ -61,7 +61,7 @@ int safe_sync_smoke_main(const wchar_t* user_dir, const wchar_t* deployer) {
     const std::filesystem::path root(user_dir);
     weasel::Client client;
     require(client.Connect(), "Native server not running");
-    require(client.SyncControl(0) == 0x51535731, "Safe sync capability unavailable");
+    require(client.SyncControl(0) == 0x51535732, "Safe sync capability unavailable");
     key(client, 'x');
     Sleep(5200);
     require(client.SyncControl(1) == 0, "Composition was discarded to start synchronization");
@@ -71,7 +71,7 @@ int safe_sync_smoke_main(const wchar_t* user_dir, const wchar_t* deployer) {
     auto commit = key(client, ' ');
     require(commit.find(L"原始词") != std::wstring::npos, "Fixture dictionary is not usable");
     Sleep(5200);
-    require(client.SyncControl(1) == 2, "Native export did not start after input became idle");
+    require(client.SyncControl(8) == 2, "Native export did not start after input became idle");
     // Export/import wait happens off the IPC mutex; even a live worker must reply.
     const auto deadline = Clock::now() + std::chrono::seconds(60);
     while (client.SyncControl(2) == 2 && Clock::now() < deadline) {
@@ -79,6 +79,7 @@ int safe_sync_smoke_main(const wchar_t* user_dir, const wchar_t* deployer) {
       require(Clock::now() - started < std::chrono::seconds(1), "Maintenance blocked IPC");Sleep(50);
     }
     require(client.SyncControl(2) == 1, "Export did not report actual completion");
+    require(client.SyncControl(9) == 0, "Export-only operation imported cached dictionaries");
     const auto schema = root / "build" / "qiwo_sync_test.schema.yaml";
     const auto before = std::filesystem::last_write_time(schema);
     auto child = launch(deployer, L"/sync");
@@ -100,6 +101,12 @@ int safe_sync_smoke_main(const wchar_t* user_dir, const wchar_t* deployer) {
     for (const char c : std::string("xinci")) key(client, c);
     commit = key(client, ' ');
     require(commit.find(L"新词") != std::wstring::npos, "Merged learning word is not usable");
+    const auto merge_count = client.SyncControl(9);
+    const auto exports = client.SyncControl(10);
+    completed(launch(deployer, L"/sync"));
+    require(client.SyncControl(9) == merge_count, "Unchanged/upload-only sync imported dictionaries");
+    require(client.SyncControl(10) == exports + 1, "Unchanged sync skipped own dictionary export");
+    require(std::filesystem::last_write_time(schema) == before, "Unchanged sync performed full deployment");
     std::cout << "PASS: composition preserved; 5-second idle buffer; responsive IPC during slow network; "
                  "real import completion; merged word usable; zero full deployment" << std::endl;
     return 0;

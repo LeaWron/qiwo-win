@@ -367,7 +367,7 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   const auto cancel_file = WeaselUserDataPath() / L".qiwo-sync" / L"native-cancel" / native_id;
   weasel::Client client;
   if (client.Connect()) {
-    if (client.SyncControl(0) != 0x51535731) { NativePhase(native_id, L"failed"); CloseHandle(hMutex); return 1; }
+    if (client.SyncControl(0) != 0x51535732) { NativePhase(native_id, L"failed"); CloseHandle(hMutex); return 1; }
     while (client.SyncControl(4) != 1) {
       if (std::filesystem::exists(cancel_file)) { NativePhase(native_id, L"cancelled"); CloseHandle(hMutex); return 4; }
       Sleep(200);
@@ -438,7 +438,7 @@ static std::wstring StateArgs(const std::wstring& command) {
   return command + L" --rime-user-dir " + QuoteArg(WeaselUserDataPath().wstring());
 }
 static std::wstring BeginNative(const wchar_t* phase) {
-  auto result = RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task --phase " + std::wstring(phase)));
+  auto result = RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task --owner-pid " + std::to_wstring(GetCurrentProcessId()) + L" --phase " + std::wstring(phase)));
   auto id = result.output;
   id.erase(std::remove_if(id.begin(), id.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }), id.end());
   return result.exit_code == 0 && id.size() == 64 ? id : L"";
@@ -458,11 +458,11 @@ static bool CompleteApply(const std::wstring& id, bool ok, bool cancelled) {
       L" --outcome " + (ok ? L"succeeded" : cancelled ? L"cancelled" : L"failed"))).exit_code == 0;
 }
 static bool RunServerSync(weasel::Client& client, const std::filesystem::path& cancel_file,
-                          const std::function<void()>& started) {
+                          const std::function<void()>& started, bool export_only = false) {
   for (;;) {
     if (std::filesystem::exists(cancel_file)) return false;
     if (!client.Connect()) return false;
-    auto status = client.SyncControl(1);
+    auto status = client.SyncControl(export_only ? 8 : 1);
     if (status == 3) return false;
     if (status == 2) { started(); break; }
     Sleep(200); // preserve the queued task while input remains active
@@ -489,17 +489,15 @@ int Configurator::SyncWebDav(bool user_dict_only, bool merge_only) {
   if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mutex); return 5; }
   struct Release { HANDLE handle; ~Release() { CloseHandle(handle); } } release{mutex};
   weasel::Client client;
-  if (!client.Connect() || client.SyncControl(0) != 0x51535731) return 1;
+  if (!client.Connect() || client.SyncControl(0) != 0x51535732) return 1;
   auto settings = LoadQiwoWebDavSettings();
   auto remote_url = GetEnvVar(L"QIWO_WEBDAV_URL");
   if (remote_url.empty()) remote_url = BuildQiwoRemoteUrl(settings);
   if ((!merge_only && remote_url.empty()) || !std::filesystem::exists(QiwoSyncToolPath())) return 1;
   auto device_id = ResolveQiwoDeviceId(settings.device_id);
   QiwoInstallationHelper::Ensure(WeaselUserDataPath().u8string(), wtou8(device_id));
-  auto begun = RunProcess(QiwoSyncToolPath(), StateArgs(merge_only ? L"native-task --phase waiting-merge" : L"native-task"));
-  auto id = begun.output;
-  id.erase(std::remove_if(id.begin(), id.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }), id.end());
-  if (begun.exit_code != 0 || id.size() != 64) return 1;
+  auto id = BeginNative(merge_only ? L"waiting-merge" : L"waiting-export");
+  if (id.empty()) return 1;
   const auto cancel_file = WeaselUserDataPath() / L".qiwo-sync" / L"native-cancel" / id;
   auto phase = [&](const wchar_t* value) {
     return RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task --id " + id + L" --phase " + value)).exit_code == 0;
@@ -515,11 +513,8 @@ int Configurator::SyncWebDav(bool user_dict_only, bool merge_only) {
     phase(cancelled ? L"cancelled" : ok ? L"succeeded" : L"failed");
     return cancelled ? 4 : ok ? 0 : 1;
   }
-  // sync_user_data imports any pending cache from an earlier interrupted task
-  // while exporting. Capture and acknowledge only that exact generation.
-  auto export_token = BeginApply(L"merge");
-  bool export_ok = !export_token.empty() && RunServerSync(client, cancel_file, [&] { phase(L"exporting"); });
-  if (!CompleteApply(export_token, export_ok, std::filesystem::exists(cancel_file)) || !export_ok) {
+  const bool export_ok = RunServerSync(client, cancel_file, [&] { phase(L"exporting"); }, true);
+  if (!export_ok) {
     phase(std::filesystem::exists(cancel_file) ? L"cancelled" : L"failed"); return 1;
   }
   phase(L"network"); // Rime remains running; no StartMaintenance/EndMaintenance.
@@ -608,7 +603,7 @@ int Configurator::InitFrost() {
 
 int Configurator::SyncApplyCapability() {
   weasel::Client client;
-  if (!client.Connect() || client.SyncControl(0) != 0x51535731) return 1;
+  if (!client.Connect() || client.SyncControl(0) != 0x51535732) return 1;
   auto result = RunProcess(QiwoSyncToolPath(), L"sync-apply-capability");
   if (result.exit_code || result.output.find(L"qiwo-sync-apply-v1") != 0) return 1;
   const char protocol[] = "qiwo-sync-apply-v1\n";

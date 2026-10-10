@@ -1,4 +1,5 @@
 ﻿#include "stdafx.h"
+#include "../qiwo-sync-core/native/rime_sync.h"
 #include <logging.h>
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
@@ -123,7 +124,8 @@ void RimeWithWeaselHandler::_Initialize(bool check_changes) {
 
   LOG(INFO) << "Initializing la rime.";
   rime_api->initialize(NULL);
-  if (check_changes && rime_api->start_maintenance(/*full_check = */ False)) {
+  const bool pending_deploy = qiwo_rime_has_pending_deployment(rime_api, rime_api->get_user_data_dir()) != 0;
+  if (check_changes && !pending_deploy && rime_api->start_maintenance(/*full_check = */ False)) {
     m_disabled = true;
     rime_api->join_maintenance_thread();
   }
@@ -167,7 +169,7 @@ void RimeWithWeaselHandler::Finalize() {
 }
 
 DWORD RimeWithWeaselHandler::FindSession(WeaselSessionId ipc_id) {
-  if (m_disabled)
+  if (m_disabled || m_syncResult.load() == 2)
     return 0;
   Bool found = rime_api->find_session(to_session_id(ipc_id));
   DLOG(INFO) << "Find session: session_id = " << to_session_id(ipc_id)
@@ -495,14 +497,16 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
 }
 
 DWORD RimeWithWeaselHandler::SyncControl(DWORD operation) {
-  if (operation == 0) return 0x51535731; // safe native sync protocol v1
+  if (operation == 0) return 0x51535732; // safe native sync protocol v1
   if (operation == 2) return static_cast<DWORD>(m_syncResult.load());
+  if (operation == 9) return m_mergeCount;
+  if (operation == 10) return m_exportCount;
   if (operation == 6) {
     if (m_syncResult.load() == 2) return 0;
     if (m_disabled) { _Initialize(false); _UpdateUI(0); }
     return m_disabled ? 0 : 1;
   }
-  if ((operation != 1 && operation != 3 && operation != 4) || m_disabled || m_syncResult.load() == 2 ||
+  if ((operation != 1 && operation != 3 && operation != 4 && operation != 8) || m_disabled || m_syncResult.load() == 2 ||
       rime_api->is_maintenance_mode() || GetTickCount64() - m_lastInputTick < 5000) return 0;
   for (const auto& pair : m_session_status_map) {
     RIME_STRUCT(RimeContext, context);
@@ -518,6 +522,16 @@ DWORD RimeWithWeaselHandler::SyncControl(DWORD operation) {
   if (m_syncThread.joinable()) m_syncThread.join(); // previous task has finished
   m_syncNotify.store(0);
   m_syncResult.store(2);
+  if (operation == 8) {
+    ++m_exportCount;
+    rime_api->cleanup_all_sessions();
+    m_session_status_map.clear(); m_active_session = 0;
+    m_syncThread = std::thread([this] {
+      m_syncResult.store(qiwo_rime_export_own_snapshots(rime_api) ? 1 : 3);
+    });
+    return 2;
+  }
+  ++m_mergeCount;
   if (!rime_api->sync_user_data()) { m_syncResult.store(3); return 3; }
   m_session_status_map.clear();
   m_active_session = 0;

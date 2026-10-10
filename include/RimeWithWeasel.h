@@ -107,6 +107,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   std::atomic<int> m_syncResult{0}; // 0 none, 2 running, 1 succeeded, 3 failed
   std::atomic<int> m_syncNotify{0};
   std::thread m_syncThread;
+  DWORD m_exportCount = 0, m_mergeCount = 0;
   std::string m_last_schema_id;
   std::string m_last_app_name;
   weasel::UIStyle m_base_style;
