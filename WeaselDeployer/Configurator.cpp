@@ -481,20 +481,22 @@ static bool RunServerSync(weasel::Client& client, const std::filesystem::path& c
 int Configurator::SyncUserData() { return SyncWebDav(false); }
 int Configurator::SyncUserDict() { return SyncWebDav(true); }
 
-int Configurator::SyncWebDav(bool user_dict_only) {
+int Configurator::MergePending() { return SyncWebDav(true, true); }
+
+int Configurator::SyncWebDav(bool user_dict_only, bool merge_only) {
   HANDLE mutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
   if (!mutex) return 1;
-  if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mutex); return 1; }
+  if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mutex); return 5; }
   struct Release { HANDLE handle; ~Release() { CloseHandle(handle); } } release{mutex};
   weasel::Client client;
   if (!client.Connect() || client.SyncControl(0) != 0x51535731) return 1;
   auto settings = LoadQiwoWebDavSettings();
   auto remote_url = GetEnvVar(L"QIWO_WEBDAV_URL");
   if (remote_url.empty()) remote_url = BuildQiwoRemoteUrl(settings);
-  if (remote_url.empty() || !std::filesystem::exists(QiwoSyncToolPath())) return 1;
+  if ((!merge_only && remote_url.empty()) || !std::filesystem::exists(QiwoSyncToolPath())) return 1;
   auto device_id = ResolveQiwoDeviceId(settings.device_id);
   QiwoInstallationHelper::Ensure(WeaselUserDataPath().u8string(), wtou8(device_id));
-  auto begun = RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task"));
+  auto begun = RunProcess(QiwoSyncToolPath(), StateArgs(merge_only ? L"native-task --phase waiting-merge" : L"native-task"));
   auto id = begun.output;
   id.erase(std::remove_if(id.begin(), id.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }), id.end());
   if (begun.exit_code != 0 || id.size() != 64) return 1;
@@ -502,6 +504,17 @@ int Configurator::SyncWebDav(bool user_dict_only) {
   auto phase = [&](const wchar_t* value) {
     return RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task --id " + id + L" --phase " + value)).exit_code == 0;
   };
+  if (merge_only) {
+    auto pending = RunProcess(QiwoSyncToolPath(), StateArgs(L"sync-state --pending merge"));
+    if (pending.exit_code == 10) { phase(L"succeeded"); return 0; }
+    if (pending.exit_code != 0) { phase(L"failed"); return 1; }
+    auto token = BeginApply(L"merge");
+    bool ok = !token.empty() && RunServerSync(client, cancel_file, [&] { phase(L"merging"); });
+    ok = CompleteApply(token, ok, std::filesystem::exists(cancel_file)) && ok;
+    const bool cancelled = std::filesystem::exists(cancel_file);
+    phase(cancelled ? L"cancelled" : ok ? L"succeeded" : L"failed");
+    return cancelled ? 4 : ok ? 0 : 1;
+  }
   // sync_user_data imports any pending cache from an earlier interrupted task
   // while exporting. Capture and acknowledge only that exact generation.
   auto export_token = BeginApply(L"merge");
@@ -524,6 +537,8 @@ int Configurator::SyncWebDav(bool user_dict_only) {
   const auto network = RunProcess(QiwoSyncToolPath(), args, cancel_file);
   SetEnvironmentVariableW(L"QIWO_NATIVE_TASK_ID", previous_task.empty() ? nullptr : previous_task.c_str());
   SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", previous_password.empty() ? nullptr : previous_password.c_str());
+  auto notice = RunProcess(QiwoSyncToolPath(), StateArgs(L"sync-state --notify-deploy"));
+  if (notice.exit_code == 0 && client.Connect()) client.TrayCommand(0x7e10);
   if (std::filesystem::exists(cancel_file)) { phase(L"cancelled"); return 4; }
   auto pending = RunProcess(QiwoSyncToolPath(), StateArgs(L"sync-state --pending merge"));
   bool merge_ok = pending.exit_code == 10;

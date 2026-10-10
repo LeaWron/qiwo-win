@@ -13,6 +13,7 @@ class Configurator {
   int DictManagement();
   int SyncUserData();
   int SyncUserDict();
+  int MergePending();
   int SyncSettings();
   int CleanupResiduals(const std::wstring& id);
   static int CleanupCapability();
@@ -20,5 +21,5 @@ class Configurator {
 
  private:
   int InitFrost();
-  int SyncWebDav(bool user_dict_only);
+  int SyncWebDav(bool user_dict_only, bool merge_only = false);
 };

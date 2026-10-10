@@ -409,6 +409,7 @@ void RimeWithWeaselHandler::OnNotify(void* context_object,
   if (self->m_syncResult.load() == 2 && !strcmp(message_type, "deploy")) {
     if (!strcmp(message_value, "success")) self->m_syncNotify.store(1);
     if (!strcmp(message_value, "failure")) self->m_syncNotify.store(3);
+    return; // dictionary maintenance is not a configuration deployment notice
   }
   std::lock_guard<std::mutex> lock(m_notifier_mutex);
   m_message_type = message_type;

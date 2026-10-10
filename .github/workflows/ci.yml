@@ -307,7 +307,7 @@ jobs:
       - name: Build native safe-sync runtime tester
         shell: pwsh
         run: |
-          & cmd /c "call env.bat && msbuild.exe weasel.sln /t:TestWeaselIPC /p:Configuration=Release /p:Platform=Win32 /p:WindowsTargetPlatformVersion=$env:SDKVER"
+          & cmd /c "call env.bat && msbuild.exe test\TestWeaselIPC\TestWeaselIPC.vcxproj /p:SolutionDir=%CD%\ /p:Configuration=Release /p:Platform=Win32 /p:WindowsTargetPlatformVersion=$env:SDKVER"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Real Windows safe-sync runtime regression

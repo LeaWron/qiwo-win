@@ -45,7 +45,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
 
   bool needs_mutex = !wcsncmp(lpCmdLine, L"/cleanup ", 9) ||
       !wcscmp(L"/deploy", lpCmdLine) || !wcscmp(L"/sync", lpCmdLine) ||
-      !wcscmp(L"/sync-user-dict", lpCmdLine) || !wcscmp(L"/install", lpCmdLine);
+      !wcscmp(L"/sync-user-dict", lpCmdLine) || !wcscmp(L"/merge-pending", lpCmdLine) || !wcscmp(L"/install", lpCmdLine);
 
   if (!needs_mutex) {
     ret = Run(lpCmdLine);
@@ -107,6 +107,8 @@ static int Run(LPTSTR lpCmdLine) {
   if (sync_user_dict) {
     return configurator.SyncUserData();
   }
+
+  if (!wcscmp(L"/merge-pending", lpCmdLine)) return configurator.MergePending();
 
   bool sync_user_dict_only = !wcscmp(L"/sync-user-dict", lpCmdLine);
   if (sync_user_dict_only) {

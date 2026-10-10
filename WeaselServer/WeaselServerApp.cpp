@@ -12,6 +12,7 @@ WeaselServerApp::WeaselServerApp()
 
 WeaselServerApp::~WeaselServerApp() {
   StopAutoSync();
+  if (m_autoSyncProcess) CloseHandle(m_autoSyncProcess);
 }
 
 VOID CALLBACK WeaselServerApp::AutoSyncTimerProc(HWND hwnd,
@@ -26,13 +27,27 @@ VOID CALLBACK WeaselServerApp::AutoSyncTimerProc(HWND hwnd,
 }
 
 void WeaselServerApp::OnAutoSync() {
-  std::filesystem::path dir = install_dir();
-  execute(dir / L"QiwoDeployer.exe", std::wstring(L"/sync-user-dict"));
+  const auto program = install_dir() / L"QiwoDeployer.exe";
+  SHELLEXECUTEINFOW launch{};
+  launch.cbSize = sizeof(launch);
+  launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+  launch.lpFile = program.c_str();
+  launch.lpParameters = L"/sync-user-dict";
+  launch.nShow = SW_HIDE;
+  if (ShellExecuteExW(&launch)) m_autoSyncProcess = launch.hProcess;
+
 }
 
 // 每分钟自检：现读 INI（齐我助手等外部修改即时生效，无需重启服务），
 // 到期才执行词库快照同步
 void WeaselServerApp::OnAutoSyncTick() {
+  if (m_autoSyncProcess) {
+    if (WaitForSingleObject(m_autoSyncProcess, 0) != WAIT_OBJECT_0) return;
+    DWORD result = 1;
+    GetExitCodeProcess(m_autoSyncProcess, &result);
+    CloseHandle(m_autoSyncProcess); m_autoSyncProcess = nullptr;
+    if (result != 5) m_lastAutoSyncTick = GetTickCount64();
+  }
   auto ini_path = WeaselUserDataPath() / L".qiwo-sync" / L"webdav.ini";
   bool auto_sync =
       GetPrivateProfileIntW(L"webdav", L"auto_sync", 0, ini_path.c_str()) != 0;
@@ -49,7 +64,10 @@ void WeaselServerApp::OnAutoSyncTick() {
       static_cast<ULONGLONG>(interval_minutes) * 60 * 1000)
     return;
 
-  m_lastAutoSyncTick = now;
+  HANDLE gate = CreateMutexW(nullptr, FALSE, L"QiwoDeployerMutex");
+  const bool occupied = gate && GetLastError() == ERROR_ALREADY_EXISTS;
+  if (gate) CloseHandle(gate);
+  if (occupied) return; // keep the due task queued and recheck on the next tick
   OnAutoSync();
 }
 
@@ -109,6 +127,9 @@ int WeaselServerApp::Run() {
 
 void WeaselServerApp::SetupMenuHandlers() {
   std::filesystem::path dir = install_dir();
+  m_server.AddMenuHandler(0x7e10, [this] {
+    return tray_icon.ShowBalloon(L"同步更新了配置或词典。请在齐我助手中查看变更并手动部署。", L"齐我输入法") != FALSE;
+  });
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT,
                           [this] { return m_server.Stop() == 0; });
   m_server.AddMenuHandler(ID_WEASELTRAY_DEPLOY,

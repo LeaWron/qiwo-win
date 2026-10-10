@@ -83,4 +83,5 @@ class WeaselServerApp {
   std::unique_ptr<RimeWithWeaselHandler> m_handler;
   UINT_PTR m_nAutoSyncTimerId = 0;
   ULONGLONG m_lastAutoSyncTick = 0;
+  HANDLE m_autoSyncProcess = nullptr;
 };
