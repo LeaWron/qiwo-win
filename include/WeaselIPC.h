@@ -32,6 +32,7 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_SELECT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_HIGHLIGHT_CANDIDATE_ON_CURRENT_PAGE,
   WEASEL_IPC_CHANGE_PAGE,
+  WEASEL_IPC_SYNC_CONTROL,
   WEASEL_IPC_LAST_COMMAND
 };
 
@@ -79,6 +80,7 @@ struct RequestHandler {
   virtual void UpdateInputPosition(RECT const& rc, DWORD session_id) {}
   virtual void StartMaintenance() {}
   virtual void EndMaintenance() {}
+  virtual DWORD SyncControl(DWORD operation) { return 0; }
   virtual void SetOption(DWORD session_id, const std::string& opt, bool val) {}
   virtual void UpdateColorTheme(BOOL darkMode) {}
 };
@@ -118,6 +120,7 @@ class Client {
   void StartMaintenance();
   // 退出維護模式
   void EndMaintenance();
+  DWORD SyncControl(DWORD operation);
   // 测试连接
   bool Echo();
   // 请求服务处理按键消息

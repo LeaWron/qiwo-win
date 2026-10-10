@@ -4,6 +4,8 @@
 #include <map>
 #include <string>
 #include <mutex>
+#include <atomic>
+#include <thread>
 
 #include <rime_api.h>
 
@@ -58,6 +60,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void UpdateInputPosition(RECT const& rc, WeaselSessionId ipc_id);
   virtual void StartMaintenance();
   virtual void EndMaintenance();
+  virtual DWORD SyncControl(DWORD operation);
   virtual void SetOption(WeaselSessionId ipc_id,
                          const std::string& opt,
                          bool val);
@@ -67,6 +70,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
 
  private:
   void _Setup();
+  void _Initialize(bool check_changes);
   bool _IsDeployerRunning();
   void _UpdateUI(WeaselSessionId ipc_id);
   void _LoadSchemaSpecificSettings(WeaselSessionId ipc_id,
@@ -99,6 +103,10 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   weasel::UI* m_ui;  // reference
   DWORD m_active_session;
   bool m_disabled;
+  ULONGLONG m_lastInputTick = GetTickCount64();
+  std::atomic<int> m_syncResult{0}; // 0 none, 2 running, 1 succeeded, 3 failed
+  std::atomic<int> m_syncNotify{0};
+  std::thread m_syncThread;
   std::string m_last_schema_id;
   std::string m_last_app_name;
   weasel::UIStyle m_base_style;

@@ -1,0 +1,135 @@
+"""Real Windows service/Rime/IPC against disposable data and slow loopback DAV.
+
+CI only: never changes an installed user's configuration or shared dictionaries.
+"""
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+from urllib.parse import unquote
+import winreg
+
+assert os.environ.get('GITHUB_ACTIONS') == 'true', 'Run only in a disposable Windows CI runner'
+output = Path('output').resolve()
+server = next(output / n for n in ('QiwoServer.exe', 'WeaselServer.exe') if (output / n).exists())
+deployer = next(output / n for n in ('QiwoDeployer.exe', 'WeaselDeployer.exe') if (output / n).exists())
+tester = Path('msbuild/Release/Win32/TestWeaselIPC.exe').resolve()
+assert tester.exists()
+shutil.copy2(tester, output / tester.name)
+tester = output / tester.name
+remote = {
+    'sync/other-device/qiwo_sync_test.userdb.txt': (
+        '# Rime user dictionary\n#@/db_name\tqiwo_sync_test\n#@/db_type\tuserdb\n'
+        '#@/rime_version\t1.16.1\n#@/tick\t100\n#@/user_id\tother-device\n'
+        'xin ci \t新词\tc=100 d=100 t=100\n').encode(),
+    'qiwo_sync_test.custom.yaml': b'patch:\n  menu/page_size: 6\n',
+}
+remote['.qiwo-sync-manifest.json'] = json.dumps({
+    'version': 1, 'deviceId': 'other-device', 'frontend': 'qiwo-android',
+    'updatedAtUtc': '2026-10-10T00:00:00Z', 'files': {
+        path: {'relativePath': path, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(),
+               'lastWriteUtc': '2026-10-10T00:00:00Z'} for path, data in remote.items()
+    }}).encode()
+
+class Dav(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def handle_request(self):
+        time.sleep(1.5) # prove service responsiveness while the network is slow
+        path = unquote(self.path).removeprefix('/dav/').removeprefix('/dav')
+        if self.command == 'PROPFIND': code, data = 207, b''
+        elif self.command == 'MKCOL': code, data = 201, b''
+        elif self.command == 'PUT':
+            remote[path] = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+            code, data = 201, b''
+        else:
+            data = remote.get(path)
+            code, data = (404, b'') if data is None else (200, data)
+        self.send_response(code); self.send_header('Content-Length', str(len(data))); self.end_headers()
+        try: self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError): pass
+    do_GET = do_PUT = do_PROPFIND = do_MKCOL = handle_request
+
+http = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Dav)
+threading.Thread(target=http.serve_forever, daemon=True).start()
+
+# Existing registry values are restored even in the ephemeral runner.
+key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r'Software\Qiwo')
+try: original = winreg.QueryValueEx(key, 'RimeUserDir')
+except FileNotFoundError: original = None
+with tempfile.TemporaryDirectory(prefix='qiwo-native-safe-sync-') as tmp:
+    user = Path(tmp).resolve(); winreg.SetValueEx(key, 'RimeUserDir', 0, winreg.REG_SZ, str(user))
+    data = output / 'data'; data.mkdir(exist_ok=True)
+    (data / 'default.yaml').write_text('config_version: "1"\nschema_list:\n  - schema: qiwo_sync_test\n', encoding='utf-8')
+    (data / 'weasel.yaml').write_text('config_version: "1"\nstyle:\n  inline_preedit: true\n', encoding='utf-8')
+    (data / 'qiwo_sync_test.schema.yaml').write_text('''schema:
+  schema_id: qiwo_sync_test
+  name: Safe Sync Fixture
+  version: "1"
+switches:
+  - name: ascii_mode
+    reset: 0
+engine:
+  processors: [ascii_composer, speller, selector, navigator, express_editor]
+  segmentors: [ascii_segmentor, abc_segmentor, fallback_segmentor]
+  translators: [script_translator]
+speller:
+  alphabet: abcdefghijklmnopqrstuvwxyz
+translator:
+  dictionary: qiwo_sync_test
+menu:
+  page_size: 5
+''', encoding='utf-8')
+    (data / 'qiwo_sync_test.dict.yaml').write_text('''---
+name: qiwo_sync_test
+version: "1"
+sort: by_weight
+...
+原始词\tyuan shi ci\t100
+新\txin\t100
+词\tci\t100
+''', encoding='utf-8')
+    (user / 'installation.yaml').write_text('installation_id: "win-ci"\nsync_dir: "sync"\n', encoding='utf-8')
+    (user / '.qiwo-sync').mkdir()
+    (user / '.qiwo-sync/webdav.ini').write_text('[webdav]\ndevice_id=win-ci\nauto_sync_minutes=0\n', encoding='utf-8')
+    env = dict(os.environ, QIWO_WEBDAV_URL=f'http://127.0.0.1:{http.server_port}/dav')
+    process = None
+    try:
+        subprocess.run([str(deployer), '/deploy'], env=env, check=True, timeout=120)
+        process = subprocess.Popen([str(server)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            result = subprocess.run([str(deployer), '/sync-apply-capability'], capture_output=True, timeout=10)
+            if result.returncode == 0: break
+            time.sleep(.3)
+        else: raise AssertionError('Native service never became ready')
+        assert result.stdout.strip() == b'qiwo-sync-apply-v1'
+        subprocess.run([str(tester), '/safe-sync-smoke', str(user), str(deployer)], env=env, check=True, timeout=240)
+        cli = output / 'qiwo-sync/qiwo-rime-sync.exe'
+        state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
+        assert not state['pendingMerge'], state
+        assert len(state['pendingDeploy']) == 1, state
+        assert state['pendingDeploy'][0]['path'] == 'qiwo_sync_test.custom.yaml'
+        assert 'page_size: 5' in (user / 'build/qiwo_sync_test.schema.yaml').read_text(encoding='utf-8')
+        assert '新词' in (user / 'sync/win-ci/qiwo_sync_test.userdb.txt').read_text(encoding='utf-8')
+        subprocess.run([str(deployer), '/deploy'], env=env, check=True, timeout=120)
+        state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
+        assert not state['pendingDeploy'], state
+        assert 'page_size: 6' in (user / 'build/qiwo_sync_test.schema.yaml').read_text(encoding='utf-8')
+        print('PASS: configuration stays pending; manual deployment applies and acknowledges only its batch')
+    finally:
+        if process:
+            process.terminate()
+            try: process.wait(timeout=10)
+            except subprocess.TimeoutExpired: process.kill(); process.wait()
+        if original: winreg.SetValueEx(key, 'RimeUserDir', 0, original[1], original[0])
+        else:
+            try: winreg.DeleteValue(key, 'RimeUserDir')
+            except FileNotFoundError: pass
+        http.shutdown()
+winreg.CloseKey(key)

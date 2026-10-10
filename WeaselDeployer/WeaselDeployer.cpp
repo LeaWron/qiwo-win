@@ -16,6 +16,7 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
                        int nCmdShow) {
   UNREFERENCED_PARAMETER(hPrevInstance);
   if (!wcscmp(lpCmdLine, L"/cleanup-capability")) return Configurator::CleanupCapability();
+  if (!wcscmp(lpCmdLine, L"/sync-apply-capability")) return Configurator::SyncApplyCapability();
 
   LANGID langId = get_language_id();
   SetThreadUILanguage(langId);

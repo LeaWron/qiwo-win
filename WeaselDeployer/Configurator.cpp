@@ -120,7 +120,8 @@ static std::wstring ProcessOutputToWide(const std::string& output) {
 }
 
 static ProcessResult RunProcess(const std::filesystem::path& exe,
-                                const std::wstring& args) {
+                                const std::wstring& args,
+                                const std::filesystem::path& cancel_file = {}) {
   std::wstring command_line = QuoteArg(exe.wstring());
   if (!args.empty()) {
     command_line += L" ";
@@ -175,6 +176,11 @@ static ProcessResult RunProcess(const std::filesystem::path& exe,
       available = 0;
     }
 
+    if (!cancel_file.empty() && std::filesystem::exists(cancel_file)) {
+      // Only the network subprocess is interruptible. Its durable local change
+      // journal survives termination; native dictionary writes are never killed.
+      TerminateProcess(pi.hProcess, 4);
+    }
     if (WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0) {
       break;
     }
@@ -207,64 +213,6 @@ static std::wstring BuildSyncFailureMessage(const ProcessResult& result) {
     message += output;
   }
   return message;
-}
-
-static bool RunRimeSyncUserData(RimeApi* rime, const char* stage) {
-  if (!RIME_API_AVAILABLE(rime, sync_user_data)) {
-    LOG(ERROR) << "Rime sync_user_data unavailable at " << stage;
-    return false;
-  }
-  const bool ok = rime->sync_user_data() != 0;
-  if (!ok) {
-    LOG(ERROR) << "Rime sync_user_data failed at " << stage;
-  } else {
-    LOG(INFO) << "Rime sync_user_data completed at " << stage;
-  }
-  return ok;
-}
-
-static bool RunRimeDeploy(RimeApi* rime, const char* stage) {
-  if (!RIME_API_AVAILABLE(rime, deploy)) {
-    LOG(ERROR) << "Rime deploy unavailable at " << stage;
-    return false;
-  }
-  const bool ok = rime->deploy() != 0;
-  if (!ok) {
-    LOG(ERROR) << "Rime deploy failed at " << stage;
-  } else {
-    LOG(INFO) << "Rime deploy completed at " << stage;
-  }
-  return ok;
-}
-
-static bool RunRimeDeployConfigFile(RimeApi* rime,
-                                    const char* file_name,
-                                    const char* version_key,
-                                    const char* stage) {
-  if (!RIME_API_AVAILABLE(rime, deploy_config_file)) {
-    LOG(ERROR) << "Rime deploy_config_file unavailable at " << stage;
-    return false;
-  }
-  const bool ok = rime->deploy_config_file(file_name, version_key) != 0;
-  if (!ok) {
-    LOG(ERROR) << "Rime deploy_config_file failed at " << stage << ": "
-               << file_name;
-  } else {
-    LOG(INFO) << "Rime deploy_config_file completed at " << stage << ": "
-              << file_name;
-  }
-  return ok;
-}
-
-static bool ApplyRimeSyncResults(RimeApi* rime, const char* stage) {
-  // 只有用户词典导入（sync_user_data）失败才判整体失败。deploy 返回
-  // False 常常只是个别方案编译失败——跨端同步的配置会引用本机数据层
-  // 没有的方案（如遗留的 luna_pinyin 缺 pinyin 资源），这是常态而非
-  // 事故；部署问题已有 ERROR 日志留痕，主方案真损坏用户输入时立即可感知
-  const bool ok = RunRimeSyncUserData(rime, stage);
-  RunRimeDeploy(rime, stage);
-  RunRimeDeployConfigFile(rime, "weasel.yaml", "config_version", stage);
-  return ok;
 }
 
 static std::wstring CommonQiwoArgs(
@@ -387,6 +335,14 @@ int Configurator::Run(bool installing) {
   return 0;
 }
 
+namespace {
+static std::wstring StateArgs(const std::wstring& command);
+static std::wstring BeginNative(const wchar_t* phase);
+static bool NativePhase(const std::wstring& id, const wchar_t* phase);
+static std::wstring BeginApply(const wchar_t* kind);
+static bool CompleteApply(const std::wstring& id, bool ok, bool cancelled = false);
+}
+
 int Configurator::UpdateWorkspace(bool report_errors) {
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
   if (!hMutex) {
@@ -406,27 +362,35 @@ int Configurator::UpdateWorkspace(bool report_errors) {
     return 1;
   }
 
+  auto native_id = BeginNative(L"waiting-deploy");
+  if (native_id.empty()) { CloseHandle(hMutex); return 1; }
+  const auto cancel_file = WeaselUserDataPath() / L".qiwo-sync" / L"native-cancel" / native_id;
   weasel::Client client;
   if (client.Connect()) {
-    LOG(INFO) << "Turning WeaselServer into maintenance mode.";
-    client.StartMaintenance();
+    if (client.SyncControl(0) != 0x51535731) { NativePhase(native_id, L"failed"); CloseHandle(hMutex); return 1; }
+    while (client.SyncControl(4) != 1) {
+      if (std::filesystem::exists(cancel_file)) { NativePhase(native_id, L"cancelled"); CloseHandle(hMutex); return 4; }
+      Sleep(200);
+      if (!client.Connect()) { NativePhase(native_id, L"failed"); CloseHandle(hMutex); return 1; }
+    }
   }
 
+  NativePhase(native_id, L"deploying");
+  int result = 0;
   {
     RimeApi* rime = rime_get_api();
-    // initialize default config, preset schemas
-    rime->deploy();
-    // initialize weasel config
-    rime->deploy_config_file("weasel.yaml", "config_version");
+    auto task = BeginApply(L"deploy");
+    const bool deployed = rime->deploy() != 0;
+    const bool configured = rime->deploy_config_file("weasel.yaml", "config_version") != 0;
+    rime->join_maintenance_thread();
+    const bool ok = deployed && configured;
+    if (task.empty() || !CompleteApply(task, ok) || !ok) result = 1;
   }
 
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
-  }
-  return 0;
+  if (client.Connect() && client.SyncControl(6) != 1) result = 1;
+  NativePhase(native_id, result == 0 ? L"succeeded" : L"failed");
+  CloseHandle(hMutex); // exclusion covers deployment and service recovery
+  return result;
 }
 
 int Configurator::DictManagement() {
@@ -469,214 +433,111 @@ int Configurator::DictManagement() {
   return 0;
 }
 
-int Configurator::SyncUserData() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
-  if (!hMutex) {
-    LOG(ERROR) << "Error creating QiwoDeployerMutex.";
-    return 1;
+namespace {
+static std::wstring StateArgs(const std::wstring& command) {
+  return command + L" --rime-user-dir " + QuoteArg(WeaselUserDataPath().wstring());
+}
+static std::wstring BeginNative(const wchar_t* phase) {
+  auto result = RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task --phase " + std::wstring(phase)));
+  auto id = result.output;
+  id.erase(std::remove_if(id.begin(), id.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }), id.end());
+  return result.exit_code == 0 && id.size() == 64 ? id : L"";
+}
+static bool NativePhase(const std::wstring& id, const wchar_t* phase) {
+  return RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task --id " + id + L" --phase " + phase)).exit_code == 0;
+}
+static std::wstring BeginApply(const wchar_t* kind) {
+  auto result = RunProcess(QiwoSyncToolPath(), StateArgs(L"apply-state --kind " + std::wstring(kind)));
+  auto id = result.output;
+  id.erase(std::remove_if(id.begin(), id.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }), id.end());
+  return result.exit_code == 0 && id.size() == 64 ? id : L"";
+}
+static bool CompleteApply(const std::wstring& id, bool ok, bool cancelled) {
+  if (id.empty()) return false;
+  return RunProcess(QiwoSyncToolPath(), StateArgs(L"apply-state --complete " + id +
+      L" --outcome " + (ok ? L"succeeded" : cancelled ? L"cancelled" : L"failed"))).exit_code == 0;
+}
+static bool RunServerSync(weasel::Client& client, const std::filesystem::path& cancel_file,
+                          const std::function<void()>& started) {
+  for (;;) {
+    if (std::filesystem::exists(cancel_file)) return false;
+    if (!client.Connect()) return false;
+    auto status = client.SyncControl(1);
+    if (status == 3) return false;
+    if (status == 2) { started(); break; }
+    Sleep(200); // preserve the queued task while input remains active
   }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
-    // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【小狼毫】",
-    // MB_OK | MB_ICONINFORMATION);
-    MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
-               MB_OK | MB_ICONINFORMATION);
-    return 1;
+  for (;;) {
+    Sleep(100);
+    if (!client.Connect()) return false;
+    auto status = client.SyncControl(2);
+    if (status == 1) return true;
+    if (status != 2) return false;
+    // Ignore cancellation until an already-started native merge safely finishes.
   }
-
-  weasel::Client client;
-  if (client.Connect()) {
-    LOG(INFO) << "Turning WeaselServer into maintenance mode.";
-    client.StartMaintenance();
-  }
-
-  int result = 0;
-  {
-    auto sync_tool = QiwoSyncToolPath();
-    auto settings = LoadQiwoWebDavSettings();
-    auto remote_url = GetEnvVar(L"QIWO_WEBDAV_URL");
-    if (remote_url.empty()) {
-      remote_url = BuildQiwoRemoteUrl(settings);
-    }
-
-    if (!std::filesystem::exists(sync_tool)) {
-      MessageBoxW(NULL,
-                  L"qiwo-rime-sync.exe was not found beside WeaselDeployer.",
-                  get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
-      result = 1;
-    } else if (remote_url.empty()) {
-      MessageBoxW(NULL,
-                  L"WebDAV settings are not configured. Open WebDAV sync "
-                  L"settings or set QIWO_WEBDAV_URL.",
-                  get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
-      result = 1;
-    } else {
-      // 确保 installation.yaml 配置了 sync_dir 和 installation_id
-      auto user_data_dir = WeaselUserDataPath();
-      auto device_id = ResolveQiwoDeviceId(settings.device_id);
-      QiwoInstallationHelper::Ensure(user_data_dir.u8string(),
-                                     wtou8(device_id));
-
-      // 先导出用户词库
-      RimeApi* rime = rime_get_api();
-      const bool export_ok = RunRimeSyncUserData(rime, "webdav-sync-export");
-
-      std::wstring args = L"sync ";
-      args += CommonQiwoArgs(device_id);
-      args += L" --remote-url ";
-      args += QuoteArg(remote_url);
-
-      auto username = GetEnvVar(L"QIWO_WEBDAV_USERNAME");
-      if (username.empty()) {
-        username = settings.username;
-      }
-      if (!username.empty()) {
-        args += L" --username ";
-        args += QuoteArg(username);
-      }
-
-      // Never put the password on the command line: any process running as this
-      // user can read another process's command line. RunProcess inherits our
-      // environment, so exporting it here hands it to the child without it ever
-      // being visible in the process list.
-      auto password = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
-      if (password.empty() && !settings.password.empty()) {
-        SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD",
-                                settings.password.c_str());
-        password = settings.password;
-      }
-      if (!password.empty()) {
-        args += L" --password-env QIWO_WEBDAV_PASSWORD";
-      }
-
-      auto process_result = RunProcess(sync_tool, args);
-      result = process_result.exit_code;
-      if (result != 0) {
-        LOG(ERROR) << "Qiwo WebDAV sync failed: " << result;
-        if (!process_result.output.empty()) {
-          LOG(ERROR) << wtou8(process_result.output);
-        }
-        auto message = BuildSyncFailureMessage(process_result);
-        MessageBoxW(NULL, message.c_str(),
-                    get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
-      } else {
-        // 导入合并用户词库
-        const bool apply_ok = ApplyRimeSyncResults(rime, "webdav-sync-import");
-        if (!export_ok || !apply_ok) {
-          result = 1;
-          MessageBoxW(NULL,
-                      L"Qiwo WebDAV sync completed, but Rime user dictionary "
-                      L"import or redeploy failed. Please check Weasel logs.",
-                      get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
-        }
-      }
-    }
-  }
-
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
-  }
-  return result;
+}
 }
 
-int Configurator::SyncUserDict() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
-  if (!hMutex) {
-    LOG(ERROR) << "Error creating WeaselDeployerMutex.";
-    return 1;
-  }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
-    LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
-    return 1;
-  }
+int Configurator::SyncUserData() { return SyncWebDav(false); }
+int Configurator::SyncUserDict() { return SyncWebDav(true); }
 
+int Configurator::SyncWebDav(bool user_dict_only) {
+  HANDLE mutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
+  if (!mutex) return 1;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mutex); return 1; }
+  struct Release { HANDLE handle; ~Release() { CloseHandle(handle); } } release{mutex};
   weasel::Client client;
-  if (client.Connect()) {
-    LOG(INFO) << "Turning WeaselServer into maintenance mode for user dict sync.";
-    client.StartMaintenance();
+  if (!client.Connect() || client.SyncControl(0) != 0x51535731) return 1;
+  auto settings = LoadQiwoWebDavSettings();
+  auto remote_url = GetEnvVar(L"QIWO_WEBDAV_URL");
+  if (remote_url.empty()) remote_url = BuildQiwoRemoteUrl(settings);
+  if (remote_url.empty() || !std::filesystem::exists(QiwoSyncToolPath())) return 1;
+  auto device_id = ResolveQiwoDeviceId(settings.device_id);
+  QiwoInstallationHelper::Ensure(WeaselUserDataPath().u8string(), wtou8(device_id));
+  auto begun = RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task"));
+  auto id = begun.output;
+  id.erase(std::remove_if(id.begin(), id.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }), id.end());
+  if (begun.exit_code != 0 || id.size() != 64) return 1;
+  const auto cancel_file = WeaselUserDataPath() / L".qiwo-sync" / L"native-cancel" / id;
+  auto phase = [&](const wchar_t* value) {
+    return RunProcess(QiwoSyncToolPath(), StateArgs(L"native-task --id " + id + L" --phase " + value)).exit_code == 0;
+  };
+  // sync_user_data imports any pending cache from an earlier interrupted task
+  // while exporting. Capture and acknowledge only that exact generation.
+  auto export_token = BeginApply(L"merge");
+  bool export_ok = !export_token.empty() && RunServerSync(client, cancel_file, [&] { phase(L"exporting"); });
+  if (!CompleteApply(export_token, export_ok, std::filesystem::exists(cancel_file)) || !export_ok) {
+    phase(std::filesystem::exists(cancel_file) ? L"cancelled" : L"failed"); return 1;
   }
-
-  int result = 0;
-  {
-    auto sync_tool = QiwoSyncToolPath();
-    auto settings = LoadQiwoWebDavSettings();
-    auto device_id = ResolveQiwoDeviceId(settings.device_id);
-    auto user_data_dir = WeaselUserDataPath();
-    QiwoInstallationHelper::Ensure(user_data_dir.u8string(), wtou8(device_id));
-
-    // 先导出词库
-    RimeApi* rime = rime_get_api();
-    const bool export_ok =
-        RunRimeSyncUserData(rime, "webdav-user-dict-export");
-
-    // 使用 sync-user-dict 模式（仅同步 sync/ 目录）
-    auto remote_url = GetEnvVar(L"QIWO_WEBDAV_URL");
-    if (remote_url.empty()) {
-      remote_url = BuildQiwoRemoteUrl(settings);
-    }
-
-    if (!std::filesystem::exists(sync_tool)) {
-      LOG(ERROR) << "qiwo-rime-sync.exe not found.";
-      result = 1;
-    } else if (remote_url.empty()) {
-      LOG(ERROR) << "WebDAV URL not configured.";
-      result = 1;
-    } else {
-      std::wstring args = L"sync-user-dict ";
-      args += CommonQiwoArgs(device_id);
-      args += L" --remote-url ";
-      args += QuoteArg(remote_url);
-
-      auto username = GetEnvVar(L"QIWO_WEBDAV_USERNAME");
-      if (username.empty())
-        username = settings.username;
-      if (!username.empty()) {
-        args += L" --username ";
-        args += QuoteArg(username);
-      }
-
-      // 密码永远走继承的环境变量，绝不上命令行——同用户的任何进程都能看到
-      // 命令行。这条分支原本在环境变量为空时回落到 --password <明文>，
-      // 而 main 已经修掉了那个回落，这里保留 main 的做法。
-      auto password = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
-      if (password.empty() && !settings.password.empty()) {
-        SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", settings.password.c_str());
-        password = settings.password;
-      }
-      if (!password.empty()) {
-        args += L" --password-env QIWO_WEBDAV_PASSWORD";
-      }
-
-      auto process_result = RunProcess(sync_tool, args);
-      result = process_result.exit_code;
-      if (result == 0) {
-        // 导入词库并重新部署，确保同步后的用户词立即进入 Rime runtime。
-        const bool apply_ok =
-            ApplyRimeSyncResults(rime, "webdav-user-dict-import");
-        if (!export_ok || !apply_ok) {
-          result = 1;
-        }
-      } else {
-        LOG(ERROR) << "Qiwo user dict WebDAV sync failed: " << result;
-        if (!process_result.output.empty()) {
-          LOG(ERROR) << wtou8(process_result.output);
-        }
-      }
-    }
+  phase(L"network"); // Rime remains running; no StartMaintenance/EndMaintenance.
+  std::wstring args = user_dict_only ? L"sync-user-dict " : L"sync ";
+  args += CommonQiwoArgs(device_id) + L" --remote-url " + QuoteArg(remote_url) + L" --json";
+  auto username = GetEnvVar(L"QIWO_WEBDAV_USERNAME");
+  if (username.empty()) username = settings.username;
+  if (!username.empty()) args += L" --username " + QuoteArg(username);
+  auto previous_password = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
+  if (previous_password.empty() && !settings.password.empty())
+    SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", settings.password.c_str());
+  if (!GetEnvVar(L"QIWO_WEBDAV_PASSWORD").empty()) args += L" --password-env QIWO_WEBDAV_PASSWORD";
+  auto previous_task = GetEnvVar(L"QIWO_NATIVE_TASK_ID");
+  SetEnvironmentVariableW(L"QIWO_NATIVE_TASK_ID", id.c_str());
+  const auto network = RunProcess(QiwoSyncToolPath(), args, cancel_file);
+  SetEnvironmentVariableW(L"QIWO_NATIVE_TASK_ID", previous_task.empty() ? nullptr : previous_task.c_str());
+  SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", previous_password.empty() ? nullptr : previous_password.c_str());
+  if (std::filesystem::exists(cancel_file)) { phase(L"cancelled"); return 4; }
+  auto pending = RunProcess(QiwoSyncToolPath(), StateArgs(L"sync-state --pending merge"));
+  bool merge_ok = pending.exit_code == 10;
+  if (pending.exit_code == 0) {
+    phase(L"waiting-merge");
+    auto merge_token = BeginApply(L"merge");
+    merge_ok = !merge_token.empty() && RunServerSync(client, cancel_file, [&] { phase(L"merging"); });
+    merge_ok = CompleteApply(merge_token, merge_ok, std::filesystem::exists(cancel_file)) && merge_ok;
   }
-
-  CloseHandle(hMutex);  // should be closed before resuming service.
-
-  if (client.Connect()) {
-    LOG(INFO) << "Resuming service after user dict sync.";
-    client.EndMaintenance();
-  }
-  return result;
+  if (std::filesystem::exists(cancel_file)) { phase(L"cancelled"); return 4; }
+  const bool ok = network.exit_code == 0 && merge_ok;
+  phase(ok ? L"succeeded" : L"failed");
+  // Configuration and dictionary events remain pending until explicit deployment.
+  return ok ? 0 : 1;
 }
 
 int Configurator::SyncSettings() {
@@ -729,6 +590,16 @@ int Configurator::InitFrost() {
   return ret;
 }
 
+
+int Configurator::SyncApplyCapability() {
+  weasel::Client client;
+  if (!client.Connect() || client.SyncControl(0) != 0x51535731) return 1;
+  auto result = RunProcess(QiwoSyncToolPath(), L"sync-apply-capability");
+  if (result.exit_code || result.output.find(L"qiwo-sync-apply-v1") != 0) return 1;
+  const char protocol[] = "qiwo-sync-apply-v1\n";
+  DWORD written = 0;
+  return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), protocol, sizeof(protocol) - 1, &written, NULL) ? 0 : 1;
+}
 
 int Configurator::CleanupCapability() {
   auto tool = QiwoSyncToolPath();

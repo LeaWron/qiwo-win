@@ -16,6 +16,7 @@ class ClientImpl {
   void EndSession();
   void StartMaintenance();
   void EndMaintenance();
+  DWORD SyncControl(DWORD operation);
   bool Echo();
   bool ProcessKeyEvent(KeyEvent const& keyEvent);
   bool CommitComposition();

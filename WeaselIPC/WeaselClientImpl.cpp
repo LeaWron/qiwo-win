@@ -161,6 +161,10 @@ void ClientImpl::StartMaintenance() {
   session_id = 0;
 }
 
+DWORD ClientImpl::SyncControl(DWORD operation) {
+  return static_cast<DWORD>(_SendMessage(WEASEL_IPC_SYNC_CONTROL, operation, 0));
+}
+
 void ClientImpl::EndMaintenance() {
   _SendMessage(WEASEL_IPC_END_MAINTENANCE, 0, 0);
   session_id = 0;
@@ -266,6 +270,10 @@ void Client::EndSession() {
 
 void Client::StartMaintenance() {
   m_pImpl->StartMaintenance();
+}
+
+DWORD Client::SyncControl(DWORD operation) {
+  return m_pImpl->SyncControl(operation);
 }
 
 void Client::EndMaintenance() {

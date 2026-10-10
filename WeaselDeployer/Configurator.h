@@ -16,7 +16,9 @@ class Configurator {
   int SyncSettings();
   int CleanupResiduals(const std::wstring& id);
   static int CleanupCapability();
+  static int SyncApplyCapability();
 
  private:
   int InitFrost();
+  int SyncWebDav(bool user_dict_only);
 };

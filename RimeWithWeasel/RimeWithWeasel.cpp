@@ -66,6 +66,7 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
 }
 
 RimeWithWeaselHandler::~RimeWithWeaselHandler() {
+  if (m_syncThread.joinable()) m_syncThread.join();
   m_show_notifications.clear();
   m_session_status_map.clear();
   m_app_options.clear();
@@ -112,15 +113,17 @@ void RimeWithWeaselHandler::_Setup() {
   rime_api->set_notification_handler(&RimeWithWeaselHandler::OnNotify, this);
 }
 
-void RimeWithWeaselHandler::Initialize() {
-  m_disabled = _IsDeployerRunning();
+void RimeWithWeaselHandler::Initialize() { _Initialize(true); }
+
+void RimeWithWeaselHandler::_Initialize(bool check_changes) {
+  m_disabled = check_changes && _IsDeployerRunning();
   if (m_disabled) {
     return;
   }
 
   LOG(INFO) << "Initializing la rime.";
   rime_api->initialize(NULL);
-  if (rime_api->start_maintenance(/*full_check = */ False)) {
+  if (check_changes && rime_api->start_maintenance(/*full_check = */ False)) {
     m_disabled = true;
     rime_api->join_maintenance_thread();
   }
@@ -155,6 +158,7 @@ void RimeWithWeaselHandler::Initialize() {
 }
 
 void RimeWithWeaselHandler::Finalize() {
+  if (m_syncThread.joinable()) m_syncThread.join();
   m_active_session = 0;
   m_disabled = true;
   m_session_status_map.clear();
@@ -172,6 +176,7 @@ DWORD RimeWithWeaselHandler::FindSession(WeaselSessionId ipc_id) {
 }
 
 DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
+  if (m_syncResult.load() == 2 || rime_api->is_maintenance_mode()) return 0;
   if (m_disabled) {
     DLOG(INFO) << "Trying to resume service.";
     EndMaintenance();
@@ -274,6 +279,8 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
 BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
                                             WeaselSessionId ipc_id,
                                             EatLine eat) {
+  m_lastInputTick = GetTickCount64();
+  if (m_syncResult.load() == 2 || rime_api->is_maintenance_mode()) return FALSE;
   DLOG(INFO) << "Process key event: keycode = " << keyEvent.keycode
              << ", mask = " << keyEvent.mask << ", ipc_id = " << ipc_id;
   if (m_disabled)
@@ -399,6 +406,10 @@ void RimeWithWeaselHandler::OnNotify(void* context_object,
       reinterpret_cast<RimeWithWeaselHandler*>(context_object);
   if (!self || !message_type || !message_value)
     return;
+  if (self->m_syncResult.load() == 2 && !strcmp(message_type, "deploy")) {
+    if (!strcmp(message_value, "success")) self->m_syncNotify.store(1);
+    if (!strcmp(message_value, "failure")) self->m_syncNotify.store(3);
+  }
   std::lock_guard<std::mutex> lock(m_notifier_mutex);
   m_message_type = message_type;
   m_message_value = message_value;
@@ -480,6 +491,42 @@ void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
   cinfo.highlighted = ctx.menu.highlighted_candidate_index;
   cinfo.currentPage = ctx.menu.page_no;
   cinfo.is_last_page = ctx.menu.is_last_page;
+}
+
+DWORD RimeWithWeaselHandler::SyncControl(DWORD operation) {
+  if (operation == 0) return 0x51535731; // safe native sync protocol v1
+  if (operation == 2) return static_cast<DWORD>(m_syncResult.load());
+  if (operation == 6) {
+    if (m_syncResult.load() == 2) return 0;
+    if (m_disabled) { _Initialize(false); _UpdateUI(0); }
+    return m_disabled ? 0 : 1;
+  }
+  if ((operation != 1 && operation != 3 && operation != 4) || m_disabled || m_syncResult.load() == 2 ||
+      rime_api->is_maintenance_mode() || GetTickCount64() - m_lastInputTick < 5000) return 0;
+  for (const auto& pair : m_session_status_map) {
+    RIME_STRUCT(RimeContext, context);
+    if (rime_api->get_context(pair.second.session_id, &context)) {
+      const bool composing = context.composition.length > 0 || context.menu.num_candidates > 0 ||
+        (context.commit_text_preview && *context.commit_text_preview);
+      rime_api->free_context(&context);
+      if (composing) return 0;
+    }
+  }
+  if (operation == 3) return 1;
+  if (operation == 4) { StartMaintenance(); return 1; }
+  if (m_syncThread.joinable()) m_syncThread.join(); // previous task has finished
+  m_syncNotify.store(0);
+  m_syncResult.store(2);
+  if (!rime_api->sync_user_data()) { m_syncResult.store(3); return 3; }
+  m_session_status_map.clear();
+  m_active_session = 0;
+  // Never hold the IPC API mutex while waiting for the maintenance worker.
+  // Key/session requests return promptly throughout this short native phase.
+  m_syncThread = std::thread([this] {
+    rime_api->join_maintenance_thread();
+    m_syncResult.store(m_syncNotify.load() == 1 ? 1 : 3);
+  });
+  return 2;
 }
 
 void RimeWithWeaselHandler::StartMaintenance() {

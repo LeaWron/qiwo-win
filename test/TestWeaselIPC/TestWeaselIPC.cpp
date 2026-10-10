@@ -13,6 +13,7 @@ using namespace boost::interprocess;
 
 CAppModule _Module;
 
+int safe_sync_smoke_main(const wchar_t*, const wchar_t*);
 int console_main();
 int client_main();
 int server_main();
@@ -20,6 +21,9 @@ int server_main();
 // usage: TestWeaselIPC.exe [/start | /stop | /console]
 
 int _tmain(int argc, _TCHAR* argv[]) {
+  if (argc == 4 && !wcscmp(L"/safe-sync-smoke", argv[1])) {
+    return safe_sync_smoke_main(argv[2], argv[3]);
+  }
   if (argc == 1)  // no args
   {
     return client_main();
