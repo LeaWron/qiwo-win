@@ -12,9 +12,11 @@ changes happen here.
 - `default.custom.yaml` defaults to `rime_frost` on first setup
 - installer staging copies bundled `rime-frost` into `data/rime-frost`
 - installer staging publishes `qiwo-rime-sync` into `qiwo-sync`
-- `WeaselDeployer.exe /sync` runs Qiwo WebDAV sync and redeploys Rime afterward
-- `WeaselDeployer.exe /sync-user-dict` imports pulled user dictionary snapshots
-  and redeploys Rime afterward; this is also the auto-sync path
+- `QiwoDeployer.exe /sync` runs WebDAV sync for learning snapshots,
+  `*.custom.yaml` and `custom_phrase.txt`; automatic sync uses this same path
+- Learning snapshots are merged when changed. Configuration changes remain
+  pending until explicit deployment; sync never automatically redeploys Rime
+- `QiwoDeployer.exe /sync-user-dict` remains a dictionary-only compatibility command
 - tray and TSF language bar menus expose WebDAV sync settings
 - `Ctrl+grave` / `F4` Rime switcher exposes the Qiwo auto spacing option
 

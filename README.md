@@ -37,6 +37,9 @@ Qiwo Input Method for Windows —— 基于 [RIME | 中州韵输入法引擎](ht
 - **WebDAV 同步**：链接 `qiwo-sync-core`，与 macOS / Linux / Android 共用同一套
   同步协议与配置文件（`<Rime 用户目录>\.qiwo-sync\webdav.ini`）。
   密码经 DPAPI 加密后写入 `password_dpapi`，不落明文。
+  自动与手动同步均同步学习快照、`*.custom.yaml` 和 `custom_phrase.txt`；
+  学习快照按需合并，自定义配置和短语变更保留待部署，由用户手动部署。
+  设备 ID 统一规范化后用于本机快照目录和上传，避免大写设备名导致快照漏传。
 - **中英数字自动空格**：链接 `qiwo-input-format-core`，默认关闭，
   由 `switcher/save_options` 记忆开关状态。
 - **桌面助手**：托盘可拉起 `qiwo-companion`，承载现代设置界面。

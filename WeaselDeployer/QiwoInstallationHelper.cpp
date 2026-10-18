@@ -107,13 +107,17 @@ std::string QiwoInstallationHelper::SyncDirName() {
 }
 
 std::string QiwoInstallationHelper::MakeSafeId(const std::string& device_id) {
-  std::string result = device_id;
-  for (auto& ch : result) {
-    if (ch == ' ' || ch == ':' || ch == '\\' || ch == '/') {
-      ch = '-';
-    }
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  std::string result;
+  for (unsigned char ch : device_id) {
+    if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    const bool allowed = (ch >= 'a' && ch <= 'z') ||
+                         (ch >= '0' && ch <= '9') ||
+                         ch == '.' || ch == '_' || ch == '-';
+    const char mapped = allowed ? static_cast<char>(ch) : '-';
+    if (mapped == '-' && (result.empty() || result.back() == '-')) continue;
+    result.push_back(mapped);
   }
+  if (!result.empty() && result.back() == '-') result.pop_back();
   return result.empty() ? "unknown" : result;
 }
 

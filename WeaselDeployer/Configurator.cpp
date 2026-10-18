@@ -75,7 +75,9 @@ static std::wstring ResolveQiwoDeviceId(
   if (device_id.empty()) {
     device_id = Hostname();
   }
-  return device_id;
+  // Use the same canonical identity for installation.yaml and the uploader.
+  // Otherwise sync/<lowercase-id>/ is mistaken for a foreign device cache.
+  return u8tow(QiwoInstallationHelper::MakeSafeId(wtou8(device_id)));
 }
 
 static std::wstring QuoteArg(const std::wstring& value) {
