@@ -6,6 +6,7 @@
     <VERSION_MAJOR>0</VERSION_MAJOR>
     <VERSION_MINOR>1</VERSION_MINOR>
     <VERSION_PATCH>0</VERSION_PATCH>
+    <VERSION_BUILD Condition="'$(VERSION_BUILD)'==''">0</VERSION_BUILD>
     <PRODUCT_VERSION>0.1.0.0</PRODUCT_VERSION>
     <FILE_VERSION>0.1.0.0</FILE_VERSION>
   </PropertyGroup>
@@ -24,7 +25,7 @@
       <AdditionalOptions>/utf-8</AdditionalOptions>
     </ClCompile>
     <ResourceCompile>
-      <PreprocessorDefinitions>$(PreprocessorDefinitions);VERSION_MAJOR=$(VERSION_MAJOR);VERSION_MINOR=$(VERSION_MINOR);VERSION_PATCH=$(VERSION_PATCH);PRODUCT_VERSION=$(PRODUCT_VERSION);FILE_VERSION=$(FILE_VERSION);</PreprocessorDefinitions>
+      <PreprocessorDefinitions>$(PreprocessorDefinitions);VERSION_MAJOR=$(VERSION_MAJOR);VERSION_MINOR=$(VERSION_MINOR);VERSION_PATCH=$(VERSION_PATCH);VERSION_BUILD=$(VERSION_BUILD);PRODUCT_VERSION=$(PRODUCT_VERSION);FILE_VERSION=$(FILE_VERSION);</PreprocessorDefinitions>
     </ResourceCompile>
   </ItemDefinitionGroup>
 </Project>

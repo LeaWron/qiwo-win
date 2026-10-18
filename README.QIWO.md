@@ -90,3 +90,24 @@ build-qiwo.bat -NoDownloads # 如果已经有其他所需的组件
 The wrapper downloads/stages Boost, prebuilt librime, portable NSIS, Qiwo sync,
 and rime-frost data under this working copy before invoking the normal Weasel
 build.
+
+## Native sync validation on a local Windows host
+
+After building the server, deployer, sync CLI and `TestWeaselIPC` for the same
+architecture, run this from an elevated PowerShell with Windows OpenSSH Server
+running and a system-wide Python installation:
+
+```powershell
+.\tools\test_safe_sync_local.ps1 -Platform x64 -Python python
+```
+
+The launcher uses a temporary standard account and loopback SSH session to keep
+HKCU, the Rime directory and IPC separate from the normal desktop account.
+It tests real manual snapshot uploads with an uppercase device ID, timer-driven
+configuration/phrase sync, responsive input, pending deployment across restart,
+and explicit deployment. Reports and disposable DAV evidence are saved under
+`local-test-results/`. The account and temporary key are removed afterwards.
+If Windows still holds the test profile open, the report records deferred profile
+cleanup; remove that disposable profile after it unloads, typically after reboot.
+The runtime fixture can also run directly in disposable CI with its original
+`python tools/test_safe_sync_runtime.py` entry point.

@@ -1,7 +1,10 @@
 """Real Windows service/Rime/IPC against disposable data and slow loopback DAV.
 
-CI only: never changes an installed user's configuration or shared dictionaries.
+Run in CI or an explicitly named disposable local Windows account. The normal
+desktop account must never be used for this test's temporary registry settings.
 """
+import argparse
+import getpass
 import hashlib
 import http.server
 import json
@@ -15,11 +18,21 @@ import time
 from urllib.parse import unquote
 import winreg
 
-assert os.environ.get('GITHUB_ACTIONS') == 'true', 'Run only in a disposable Windows CI runner'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--platform', choices=('Win32', 'x64'), default='Win32')
+parser.add_argument('--disposable-local-user', help='Dedicated temporary qiwo-sync-t* account only')
+parser.add_argument('--artifacts-dir', type=Path, help='Preserve disposable fixture and DAV evidence')
+args = parser.parse_args()
+if args.disposable_local_user:
+    account = getpass.getuser().lower()
+    assert account == args.disposable_local_user.lower() and account.startswith('qiwo-sync-t'), (
+        'Local tests require the explicitly named disposable qiwo-sync-t* account')
+else:
+    assert os.environ.get('GITHUB_ACTIONS') == 'true', 'Use CI or --disposable-local-user in a dedicated account'
 output = Path('output').resolve()
 server = next(output / n for n in ('QiwoServer.exe', 'WeaselServer.exe') if (output / n).exists())
 deployer = next(output / n for n in ('QiwoDeployer.exe', 'WeaselDeployer.exe') if (output / n).exists())
-tester = Path('msbuild/Release/Win32/TestWeaselIPC.exe').resolve()
+tester = Path(f'msbuild/Release/{args.platform}/TestWeaselIPC.exe').resolve()
 assert tester.exists()
 shutil.copy2(tester, output / tester.name)
 tester = output / tester.name
@@ -188,4 +201,14 @@ sort: by_weight
             try: winreg.DeleteValue(key, 'RimeUserDir')
             except FileNotFoundError: pass
         http.shutdown()
+        if args.artifacts_dir:
+            artifacts = args.artifacts_dir.resolve()
+            artifacts.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(user, artifacts / 'rime-user-dir', dirs_exist_ok=True)
+            logs = Path(tempfile.gettempdir()) / 'rime.weasel'
+            if logs.is_dir(): shutil.copytree(logs, artifacts / 'native-logs', dirs_exist_ok=True)
+            for relative, data in remote.items():
+                target = artifacts / 'webdav' / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
 winreg.CloseKey(key)
