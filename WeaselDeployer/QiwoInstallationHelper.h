@@ -11,11 +11,13 @@ class QiwoInstallationHelper {
   static void Ensure(const std::string& rime_user_dir,
                      const std::string& device_id);
 
+  // Canonical identity shared by installation.yaml, snapshot paths and WebDAV.
+  static std::string MakeSafeId(const std::string& device_id);
+
  private:
   static void MigrateSyncData(const std::string& rime_user_dir,
                               const std::string& old_id,
                               const std::string& new_id);
-  static std::string MakeSafeId(const std::string& device_id);
   static std::string SyncDirName();
   static std::string SyncDirForYaml(const std::string& rime_user_dir);
 };

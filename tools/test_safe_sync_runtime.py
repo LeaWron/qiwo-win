@@ -1,7 +1,10 @@
 """Real Windows service/Rime/IPC against disposable data and slow loopback DAV.
 
-CI only: never changes an installed user's configuration or shared dictionaries.
+Run in CI or an explicitly named disposable local Windows account. The normal
+desktop account must never be used for this test's temporary registry settings.
 """
+import argparse
+import getpass
 import hashlib
 import http.server
 import json
@@ -15,11 +18,21 @@ import time
 from urllib.parse import unquote
 import winreg
 
-assert os.environ.get('GITHUB_ACTIONS') == 'true', 'Run only in a disposable Windows CI runner'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--platform', choices=('Win32', 'x64'), default='Win32')
+parser.add_argument('--disposable-local-user', help='Dedicated temporary qiwo-sync-t* account only')
+parser.add_argument('--artifacts-dir', type=Path, help='Preserve disposable fixture and DAV evidence')
+args = parser.parse_args()
+if args.disposable_local_user:
+    account = getpass.getuser().lower()
+    assert account == args.disposable_local_user.lower() and account.startswith('qiwo-sync-t'), (
+        'Local tests require the explicitly named disposable qiwo-sync-t* account')
+else:
+    assert os.environ.get('GITHUB_ACTIONS') == 'true', 'Use CI or --disposable-local-user in a dedicated account'
 output = Path('output').resolve()
 server = next(output / n for n in ('QiwoServer.exe', 'WeaselServer.exe') if (output / n).exists())
 deployer = next(output / n for n in ('QiwoDeployer.exe', 'WeaselDeployer.exe') if (output / n).exists())
-tester = Path('msbuild/Release/Win32/TestWeaselIPC.exe').resolve()
+tester = Path(f'msbuild/Release/{args.platform}/TestWeaselIPC.exe').resolve()
 assert tester.exists()
 shutil.copy2(tester, output / tester.name)
 tester = output / tester.name
@@ -96,7 +109,11 @@ sort: by_weight
 ''', encoding='utf-8')
     (user / 'installation.yaml').write_text('installation_id: "win-ci"\nsync_dir: "sync"\n', encoding='utf-8')
     (user / '.qiwo-sync').mkdir()
-    (user / '.qiwo-sync/webdav.ini').write_text('[webdav]\ndevice_id=win-ci\nauto_sync_minutes=0\n', encoding='utf-8')
+    # Windows hostnames commonly contain capitals. Native export normalizes the
+    # directory to win-ci; the uploader must use that same identity.
+    (user / '.qiwo-sync/webdav.ini').write_text('[webdav]\ndevice_id=WIN-CI\nauto_sync=0\n', encoding='utf-8')
+    (user / 'custom_phrase.txt').write_text('手动短语\tmanual\t1\n', encoding='utf-8')
+    (user / 'weasel.custom.yaml').write_text('patch:\n  style/font_point: 14\n', encoding='utf-8')
     env = dict(os.environ, QIWO_WEBDAV_URL=f'http://127.0.0.1:{http.server_port}/dav')
     process = None
     try:
@@ -110,6 +127,13 @@ sort: by_weight
         else: raise AssertionError('Native service never became ready')
         assert result.stdout.strip() == b'qiwo-sync-apply-v1'
         subprocess.run([str(tester), '/safe-sync-smoke', str(user), str(deployer)], env=env, check=True, timeout=240)
+        own_snapshot = 'sync/win-ci/qiwo_sync_test.userdb.txt'
+        assert own_snapshot in remote, 'Manual sync did not upload its own learning snapshot'
+        assert '原始词' in remote[own_snapshot].decode('utf-8'), 'Uploaded snapshot lacks actual learning'
+        assert remote['custom_phrase.txt'] == (user / 'custom_phrase.txt').read_bytes()
+        assert remote['weasel.custom.yaml'] == (user / 'weasel.custom.yaml').read_bytes()
+        manifest = json.loads(remote['.qiwo-sync-manifest.json'])
+        assert own_snapshot in manifest['files'], 'Own snapshot missing from published manifest'
         cli = output / 'qiwo-sync/qiwo-rime-sync.exe'
         state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
         assert not state['pendingMerge'], state
@@ -128,10 +152,44 @@ sort: by_weight
         assert (user / 'build/qiwo_sync_test.schema.yaml').stat().st_mtime_ns == before_restart
         state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
         assert len(state['pendingDeploy']) == 1, 'Restart must preserve pending deployment'
+
+        # Exercise the real timer rather than calling /sync ourselves: all three
+        # personal-data categories must transfer without compiling configuration.
+        remote['qiwo_sync_test.custom.yaml'] = b'patch:\n  menu/page_size: 7\n'
+        manifest = json.loads(remote['.qiwo-sync-manifest.json'])
+        entry = manifest['files']['qiwo_sync_test.custom.yaml']
+        entry['size'] = len(remote['qiwo_sync_test.custom.yaml'])
+        entry['sha256'] = hashlib.sha256(remote['qiwo_sync_test.custom.yaml']).hexdigest()
+        remote['.qiwo-sync-manifest.json'] = json.dumps(manifest).encode()
+        phrase = '自动短语\tautomatic\t1\n'.encode('utf-8')
+        (user / 'custom_phrase.txt').write_bytes(phrase)
+        custom = b'patch:\n  style/font_point: 15\n'
+        (user / 'weasel.custom.yaml').write_bytes(custom)
+        (user / '.qiwo-sync/webdav.ini').write_text(
+            '[webdav]\ndevice_id=WIN-CI\nauto_sync=1\nsync_interval_minutes=1\n', encoding='utf-8')
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            try:
+                task = json.loads((user / '.qiwo-sync/native-task.json').read_text(encoding='utf-8'))
+                ready = (task['phase'] == 'succeeded'
+                         and remote.get('custom_phrase.txt') == phrase
+                         and remote.get('weasel.custom.yaml') == custom
+                         and (user / 'qiwo_sync_test.custom.yaml').read_bytes() == remote['qiwo_sync_test.custom.yaml'])
+                if ready: break
+            except (FileNotFoundError, json.JSONDecodeError):
+                pass
+            time.sleep(.3)
+        else: raise AssertionError('Automatic sync did not transfer custom settings and phrases')
+        (user / '.qiwo-sync/webdav.ini').write_text('[webdav]\ndevice_id=WIN-CI\nauto_sync=0\n', encoding='utf-8')
+        assert own_snapshot in remote, 'Automatic sync lost the native learning snapshot'
+        assert (user / 'build/qiwo_sync_test.schema.yaml').stat().st_mtime_ns == before_restart
+        state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
+        assert state['pendingDeploy'], 'Automatic sync unexpectedly acknowledged deployment'
+        print('PASS: manual snapshot upload with uppercase ID; automatic personal-data sync without deployment')
         subprocess.run([str(deployer), '/deploy'], env=env, check=True, timeout=120)
         state = json.loads(subprocess.check_output([str(cli), 'sync-state', '--rime-user-dir', str(user)]))
         assert not state['pendingDeploy'], state
-        assert 'page_size: 6' in (user / 'build/qiwo_sync_test.schema.yaml').read_text(encoding='utf-8')
+        assert 'page_size: 7' in (user / 'build/qiwo_sync_test.schema.yaml').read_text(encoding='utf-8')
         print('PASS: configuration stays pending; manual deployment applies and acknowledges only its batch')
     finally:
         if process:
@@ -143,4 +201,14 @@ sort: by_weight
             try: winreg.DeleteValue(key, 'RimeUserDir')
             except FileNotFoundError: pass
         http.shutdown()
+        if args.artifacts_dir:
+            artifacts = args.artifacts_dir.resolve()
+            artifacts.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(user, artifacts / 'rime-user-dir', dirs_exist_ok=True)
+            logs = Path(tempfile.gettempdir()) / 'rime.weasel'
+            if logs.is_dir(): shutil.copytree(logs, artifacts / 'native-logs', dirs_exist_ok=True)
+            for relative, data in remote.items():
+                target = artifacts / 'webdav' / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
 winreg.CloseKey(key)

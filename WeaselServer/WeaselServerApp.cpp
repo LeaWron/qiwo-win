@@ -32,14 +32,14 @@ void WeaselServerApp::OnAutoSync() {
   launch.cbSize = sizeof(launch);
   launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
   launch.lpFile = program.c_str();
-  launch.lpParameters = L"/sync-user-dict";
+  launch.lpParameters = L"/sync";
   launch.nShow = SW_HIDE;
   if (ShellExecuteExW(&launch)) m_autoSyncProcess = launch.hProcess;
 
 }
 
 // 每分钟自检：现读 INI（齐我助手等外部修改即时生效，无需重启服务），
-// 到期才执行词库快照同步
+// 到期执行个人数据层同步（学习快照、自定义配置和短语），配置仍需手动部署
 void WeaselServerApp::OnAutoSyncTick() {
   if (m_autoSyncProcess) {
     if (WaitForSingleObject(m_autoSyncProcess, 0) != WAIT_OBJECT_0) return;

@@ -241,9 +241,11 @@ jobs:
           $major = (Select-String -Path build.bat -Pattern 'VERSION_MAJOR set VERSION_MAJOR=(\d+)').Matches[0].Groups[1].Value
           $patch = (Select-String -Path build.bat -Pattern 'VERSION_PATCH set VERSION_PATCH=(\d+)').Matches[0].Groups[1].Value
           $ver = "$major.$minor.$patch"
-          if ($tag -ne $ver) {
-            Write-Error "tag win-v$tag 与 build.bat 版本 $ver 不一致；先改 build.bat 再打 tag"
+          if ($tag -notmatch '^(\d+\.\d+\.\d+)(?:\.(\d+))?$' -or $Matches[1] -ne $ver) {
+            throw "tag win-v$tag 与 build.bat 版本 $ver 不一致；先改 build.bat 再打 tag"
           }
+          $revision = if ($Matches[2]) { $Matches[2] } else { '0' }
+          "WEASEL_BUILD=$revision" >> $env:GITHUB_ENV
 
       - name: Fetch pinned shared companion
         shell: pwsh
@@ -282,7 +284,10 @@ jobs:
 
       - name: Real Windows safe-sync runtime regression
         shell: pwsh
-        run: python tools/test_safe_sync_runtime.py
+        run: |
+          python tools/test_sync_device_identity.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/test_safe_sync_runtime.py
 
       - name: Verify native cleanup interface
         run: python tools/test_cleanup_interface.py

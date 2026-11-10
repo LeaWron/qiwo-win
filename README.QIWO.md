@@ -12,9 +12,11 @@ changes happen here.
 - `default.custom.yaml` defaults to `rime_frost` on first setup
 - installer staging copies bundled `rime-frost` into `data/rime-frost`
 - installer staging publishes `qiwo-rime-sync` into `qiwo-sync`
-- `WeaselDeployer.exe /sync` runs Qiwo WebDAV sync and redeploys Rime afterward
-- `WeaselDeployer.exe /sync-user-dict` imports pulled user dictionary snapshots
-  and redeploys Rime afterward; this is also the auto-sync path
+- `QiwoDeployer.exe /sync` runs WebDAV sync for learning snapshots,
+  `*.custom.yaml` and `custom_phrase.txt`; automatic sync uses this same path
+- Learning snapshots are merged when changed. Configuration changes remain
+  pending until explicit deployment; sync never automatically redeploys Rime
+- `QiwoDeployer.exe /sync-user-dict` remains a dictionary-only compatibility command
 - tray and TSF language bar menus expose WebDAV sync settings
 - `Ctrl+grave` / `F4` Rime switcher exposes the Qiwo auto spacing option
 
@@ -88,3 +90,24 @@ build-qiwo.bat -NoDownloads # 如果已经有其他所需的组件
 The wrapper downloads/stages Boost, prebuilt librime, portable NSIS, Qiwo sync,
 and rime-frost data under this working copy before invoking the normal Weasel
 build.
+
+## Native sync validation on a local Windows host
+
+After building the server, deployer, sync CLI and `TestWeaselIPC` for the same
+architecture, run this from an elevated PowerShell with Windows OpenSSH Server
+running and a system-wide Python installation:
+
+```powershell
+.\tools\test_safe_sync_local.ps1 -Platform x64 -Python python
+```
+
+The launcher uses a temporary standard account and loopback SSH session to keep
+HKCU, the Rime directory and IPC separate from the normal desktop account.
+It tests real manual snapshot uploads with an uppercase device ID, timer-driven
+configuration/phrase sync, responsive input, pending deployment across restart,
+and explicit deployment. Reports and disposable DAV evidence are saved under
+`local-test-results/`. The account and temporary key are removed afterwards.
+If Windows still holds the test profile open, the report records deferred profile
+cleanup; remove that disposable profile after it unloads, typically after reboot.
+The runtime fixture can also run directly in disposable CI with its original
+`python tools/test_safe_sync_runtime.py` entry point.
