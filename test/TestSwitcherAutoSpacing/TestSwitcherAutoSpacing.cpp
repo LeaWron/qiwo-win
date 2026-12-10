@@ -50,7 +50,7 @@ void RequireNotContains(const std::string& haystack,
 
 
 // build.bat 用一份写死的 `call :stage_frost_subdir <name>` 列表来搬运数据仓的
-// 子目录，而 qiwo-lin / qiwo-mac / qiwo-android 都是整目录拷贝。也就是说数据仓
+// 子目录，而 qiwo-ibus / qiwo-mac / qiwo-android 都是整目录拷贝。也就是说数据仓
 // 以后新增一个词典目录时，只有 Windows 会静默少发一部分数据——构建成功、安装
 // 成功、方案加载时才发现词典不在。
 //
