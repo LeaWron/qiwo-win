@@ -337,46 +337,9 @@ rem
 rem opencc: standard set comes from librime, the bundled superset is overlaid
 rem overlay order lives in one place.
 :stage_frost_shared_data
-  if not exist output\data mkdir output\data
-  copy /Y "%QIWO_FROST_ROOT%\*.yaml" output\data\ >nul
-  rem Platform layer: desktop uses express_editor. The data repo's root qiwo_platform.yaml is the
-  rem mobile default (fluid_editor); every schema's engine/processors pulls the editor from it via
-  rem __include, and a missing file fails the schema build. Overlay the desktop variant here.
-  rem NOTE: keep this file pure ASCII -- cmd.exe misreads UTF-8 comments and derails later lines.
-  if exist "%QIWO_FROST_ROOT%\qiwo_platform.desktop.yaml" copy /Y "%QIWO_FROST_ROOT%\qiwo_platform.desktop.yaml" output\data\qiwo_platform.yaml >nul
-  if errorlevel 1 exit /b 1
-  copy /Y "%QIWO_FROST_ROOT%\essay.txt" output\data\ >nul
-  if errorlevel 1 exit /b 1
-  if exist "%QIWO_FROST_ROOT%\custom_phrase.txt" copy /Y "%QIWO_FROST_ROOT%\custom_phrase.txt" output\data\ >nul
-  if exist "%QIWO_FROST_ROOT%\zh-moqi.gram" copy /Y "%QIWO_FROST_ROOT%\*.gram" output\data\ >nul
-  rem The bundled data is GPL-3.0, so its license text (GPL-3 section 4) and the
-  rem statement of modifications (section 5a) ship with it. ~50KB.
-  if exist "%QIWO_FROST_ROOT%\LICENSE" copy /Y "%QIWO_FROST_ROOT%\LICENSE" output\data\LICENSE.rime-data.txt >nul
-  if exist "%QIWO_FROST_ROOT%\QIWO-CHANGES.md" copy /Y "%QIWO_FROST_ROOT%\QIWO-CHANGES.md" output\data\ >nul
-  call :stage_frost_subdir cn_dicts
-  if errorlevel 1 exit /b 1
-  call :stage_frost_subdir cn_dicts_cell
-  if errorlevel 1 exit /b 1
-  call :stage_frost_subdir cn_dicts_common
-  if errorlevel 1 exit /b 1
-  call :stage_frost_subdir cn_dicts_wb
-  if errorlevel 1 exit /b 1
-  call :stage_frost_subdir en_dicts
-  if errorlevel 1 exit /b 1
-  call :stage_frost_subdir lua
-  if errorlevel 1 exit /b 1
-  rem opencc: librime ships the standard set (via get-rime / CI cache); the
-  rem bundled data carries a superset (emoji / chinese_english / martian /
-  rem moqi_chaifen) and overlays it. Same-name files are byte-identical.
-  call :stage_frost_subdir opencc
-  if errorlevel 1 exit /b 1
-  exit /b 0
-
-rem ---------------------------------------------------------------------------
-rem %1 : subdirectory of the bundled Rime data to stage into output\data
-:stage_frost_subdir
-  if not exist "%QIWO_FROST_ROOT%\%~1" exit /b 0
-  xcopy /E /I /Y /Q "%QIWO_FROST_ROOT%\%~1" "output\data\%~1" >nul
+  rem Shared runtime staging: exclude optional/dev data, prune retired schemes,
+  rem preserve platform/OpenCC extras and overlay the desktop editor defaults.
+  python "%QIWO_FROST_ROOT%\tools\stage_distribution.py" "%QIWO_FROST_ROOT%" "output\data"
   if errorlevel 1 exit /b 1
   exit /b 0
 

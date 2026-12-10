@@ -344,7 +344,7 @@ program_files:
   File /nonfatal "qiwo-sync\*.*"
   ; shared data files -- this directory is librime's shared_data_dir
   SetOutPath $INSTDIR\data
-  File "data\*.yaml"
+  File /x "qiwo_grammar.wanxiang.yaml" /x "qiwo_platform.desktop.yaml" "data\*.yaml"
   File /nonfatal "data\*.txt"
   File /nonfatal "data\*.gram"
   ; GPL-3.0 license text and statement of modifications for the bundled data
@@ -357,10 +357,8 @@ program_files:
   File /nonfatal /r "data\cn_dicts\*.*"
   SetOutPath $INSTDIR\data\cn_dicts_cell
   File /nonfatal /r "data\cn_dicts_cell\*.*"
-  SetOutPath $INSTDIR\data\cn_dicts_common
-  File /nonfatal /r "data\cn_dicts_common\*.*"
-  SetOutPath $INSTDIR\data\cn_dicts_wb
-  File /nonfatal /r "data\cn_dicts_wb\*.*"
+  SetOutPath $INSTDIR\data\hotwords
+  File /r "data\hotwords\*.*"
   SetOutPath $INSTDIR\data\en_dicts
   File /nonfatal /r "data\en_dicts\*.*"
   SetOutPath $INSTDIR\data\lua
