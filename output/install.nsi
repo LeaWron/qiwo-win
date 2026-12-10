@@ -4,6 +4,7 @@
 !include MUI2.nsh
 !include x64.nsh
 !include winVer.nsh
+!include "grammar-model.nsh"
 
 !ifndef AtLeastWin11
 !define AtLeastWin11 '${AtLeastBuild} 22000'
@@ -54,6 +55,7 @@ RequestExecutionLevel admin
 ; Pages
 
 !insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -443,6 +445,30 @@ program_files:
     SetRebootFlag false
   ${EndIf}
 
+SectionEnd
+
+; Explicit opt-in only: the default/silent install performs no model network I/O.
+Section /o "万象长句语法模型（联网下载 ~366 MB）" WanxiangGrammar
+  AddSize 374931
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=install-grammar.ps1 "install-grammar.ps1"
+  File /oname=grammar-model.yaml "grammar-model.yaml"
+  DetailPrint "Downloading optional Wanxiang grammar (SHA-256 verified)..."
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-grammar.ps1" -DataDir "$INSTDIR\data" -DownloadUrl "${QIWO_MODEL_URL}" -ExpectedSha256 "${QIWO_MODEL_SHA256}" -GrammarConfig "$PLUGINSDIR\grammar-model.yaml"'
+  Pop $0
+  StrCmp $0 "0" grammar_installed grammar_failed
+  grammar_installed:
+    DetailPrint "Wanxiang grammar installed. Redeploying Qiwo."
+    ExecWait '"$INSTDIR\QiwoDeployer.exe" /deploy'
+    Goto grammar_done
+  grammar_failed:
+    DetailPrint "模型下载失败，已回退至默认离线模式，主程序安装不受影响"
+    IfSilent grammar_done
+    MessageBox MB_OK|MB_ICONEXCLAMATION "模型下载失败，已回退至默认离线模式，主程序安装不受影响"
+  grammar_done:
+  SetOutPath "$INSTDIR"
+  ClearErrors
 SectionEnd
 
 ; Optional section (can be disabled by the user)
