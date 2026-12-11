@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory=$true)][string]$DataDir,
     [Parameter(Mandatory=$true)][string]$DownloadUrl,
     [Parameter(Mandatory=$true)][string]$ExpectedSha256,
+    [Parameter(Mandatory=$true)][long]$ExpectedSize,
     [Parameter(Mandatory=$true)][string]$GrammarConfig
 )
 $ErrorActionPreference = 'Stop'
@@ -20,11 +21,13 @@ try {
     $backup = Join-Path $stage 'previous-model'
     $configStage = Join-Path $stage 'config'
     $url = $DownloadUrl
-    if ($env:QIWO_GRAMMAR_MIRROR) {
-        $url = $env:QIWO_GRAMMAR_MIRROR.TrimEnd('/') + '/' + $url
+    if (-not [string]::IsNullOrWhiteSpace($env:QIWO_GRAMMAR_MIRROR)) {
+        $url = $env:QIWO_GRAMMAR_MIRROR.Trim().TrimEnd('/') + '/' + $url
     }
+    # Keep the installer-pinned curl, proxy/PAC handling, CA bundle and retries.
+    # Run the transfer separately so NSIS receives newline-delimited progress.
     $curl = Join-Path (Split-Path $DataDir -Parent) 'curl.exe'
-    $curlArgs = @('-fSL', '--connect-timeout', '20', '--max-time', '1800',
+    $curlArgs = @('-fsSL', '--connect-timeout', '20', '--max-time', '1800',
                   '--retry', '2', '--output', $incoming)
     $ca = Join-Path (Split-Path $DataDir -Parent) 'curl-ca-bundle.crt'
     if (Test-Path -LiteralPath $ca) { $curlArgs += @('--cacert', $ca) }
@@ -39,8 +42,34 @@ try {
             }
         }
     }
-    & $curl @curlArgs $url
-    if ($LASTEXITCODE -ne 0) { throw "curl failed: $LASTEXITCODE" }
+    $job = Start-Job -ArgumentList $curl, $curlArgs, $url -ScriptBlock {
+        param($exe, $options, $uri)
+        & $exe @options $uri
+        if ($LASTEXITCODE -ne 0) { throw "curl failed: $LASTEXITCODE" }
+    }
+    try {
+        $totalMB = [Math]::Round($ExpectedSize / 1MB)
+        Write-Output "Downloading Wanxiang grammar: 0% (0 / $totalMB MB)"
+        $lastPercent = 0
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($job.State -in 'NotStarted', 'Running') {
+            Start-Sleep -Milliseconds 250
+            $file = Get-Item -LiteralPath $incoming -ErrorAction SilentlyContinue
+            $received = if ($file) { $file.Length } else { 0 }
+            $percent = [Math]::Min(100, [Math]::Floor(100 * $received / $ExpectedSize))
+            if ($percent -ge $lastPercent + 5 -or $timer.Elapsed.TotalSeconds -ge 2) {
+                Write-Output ("Downloading Wanxiang grammar: {0}% ({1} / {2} MB)" -f $percent, [Math]::Round($received / 1MB), $totalMB)
+                $lastPercent = $percent
+                $timer.Restart()
+            }
+        }
+        Receive-Job -Job $job -ErrorAction Stop
+        if ($job.State -ne 'Completed') { throw "Download job failed" }
+    } finally {
+        Remove-Job -Job $job -Force
+    }
+    if ((Get-Item -LiteralPath $incoming).Length -ne $ExpectedSize) { throw "Grammar size mismatch" }
+    Write-Output "Downloading Wanxiang grammar: 100% ($totalMB / $totalMB MB). Verifying SHA-256..."
     $actual = (Get-FileHash -LiteralPath $incoming -Algorithm SHA256).Hash
     if ($actual -ine $ExpectedSha256) { throw "Grammar SHA-256 mismatch: $actual" }
     Copy-Item -LiteralPath $GrammarConfig -Destination $configStage
@@ -54,7 +83,7 @@ try {
     }
     $modelInstalled = $true
     if (Test-Path -LiteralPath $config) {
-        [IO.File]::Replace($configStage, $config, $null)
+        [IO.File]::Replace($configStage, $config, [System.Management.Automation.Language.NullString]::Value)
     } else {
         [IO.File]::Move($configStage, $config)
     }

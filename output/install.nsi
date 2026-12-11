@@ -419,12 +419,6 @@ program_files:
   ${Endif}
   ; Write autorun key
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "QiwoServer" "$INSTDIR\QiwoServer.exe"
-  ; Start WeaselServer
-  ; 经 explorer 代理启动：安装器为提升进程，直接 Exec 会让服务继承管理员
-  ; 令牌（普通权限查/杀不动，且与桌面会话隔离怪癖多）；explorer 中转后
-  ; 服务以普通桌面权限运行
-  Exec '"$WINDIR\explorer.exe" "$INSTDIR\QiwoServer.exe"' 
-
   ; option CheckForUpdates
   IfSilent DisableAutoCheckUpdate
   MessageBox MB_YESNO|MB_ICONINFORMATION "$(AUTOCHKUPDATE)" IDYES EnableAutoCheckUpdate
@@ -454,21 +448,42 @@ Section /o "万象长句语法模型（联网下载 ~366 MB）" WanxiangGrammar
   SetOutPath "$PLUGINSDIR"
   File /oname=install-grammar.ps1 "install-grammar.ps1"
   File /oname=grammar-model.yaml "grammar-model.yaml"
+  SetDetailsView show
   DetailPrint "Downloading optional Wanxiang grammar (SHA-256 verified)..."
-  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-grammar.ps1" -DataDir "$INSTDIR\data" -DownloadUrl "${QIWO_MODEL_URL}" -ExpectedSha256 "${QIWO_MODEL_SHA256}" -GrammarConfig "$PLUGINSDIR\grammar-model.yaml"'
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-grammar.ps1" -DataDir "$INSTDIR\data" -DownloadUrl "${QIWO_MODEL_URL}" -ExpectedSha256 "${QIWO_MODEL_SHA256}" -ExpectedSize "${QIWO_MODEL_SIZE}" -GrammarConfig "$PLUGINSDIR\grammar-model.yaml"'
   Pop $0
   StrCmp $0 "0" grammar_installed grammar_failed
   grammar_installed:
     DetailPrint "Wanxiang grammar installed. Redeploying Qiwo."
-    ExecWait '"$INSTDIR\QiwoDeployer.exe" /deploy'
+    ClearErrors
+    ExecWait '"$INSTDIR\QiwoDeployer.exe" /deploy' $0
+    IfErrors grammar_deploy_failed
+    StrCmp $0 "0" grammar_done grammar_deploy_failed
+  grammar_deploy_failed:
+    DetailPrint "Wanxiang deployment failed. Restoring the bundled offline grammar."
+    SetOutPath "$INSTDIR\data"
+    File "data\qiwo_grammar.yaml"
+    ClearErrors
+    ExecWait '"$INSTDIR\QiwoDeployer.exe" /deploy' $0
+    IfErrors grammar_retry_needed
+    StrCmp $0 "0" grammar_failed grammar_retry_needed
+  grammar_retry_needed:
+    DetailPrint "Offline configuration restored. Please retry deployment after installation."
+    IfSilent grammar_done
+    MessageBox MB_OK|MB_ICONEXCLAMATION "已恢复离线配置，请在安装完成后重试部署。"
     Goto grammar_done
   grammar_failed:
-    DetailPrint "模型下载失败，已回退至默认离线模式，主程序安装不受影响"
+    DetailPrint "模型安装失败，已回退至默认离线模式，主程序安装不受影响"
     IfSilent grammar_done
-    MessageBox MB_OK|MB_ICONEXCLAMATION "模型下载失败，已回退至默认离线模式，主程序安装不受影响"
+    MessageBox MB_OK|MB_ICONEXCLAMATION "模型安装失败，已回退至默认离线模式，主程序安装不受影响"
   grammar_done:
   SetOutPath "$INSTDIR"
   ClearErrors
+SectionEnd
+
+; Start once, as the desktop user, after both mandatory and optional deploys.
+Section -StartQiwoServer
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\QiwoServer.exe"'
 SectionEnd
 
 ; Optional section (can be disabled by the user)
