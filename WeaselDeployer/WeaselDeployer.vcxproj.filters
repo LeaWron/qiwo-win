@@ -27,6 +27,9 @@
     <ClInclude Include="WeaselDeployer.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="DeployerMutex.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Configurator.h">
       <Filter>Header Files</Filter>
     </ClInclude>

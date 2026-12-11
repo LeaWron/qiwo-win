@@ -231,10 +231,15 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
   return ipc_id;
 }
 
+inline bool RimeWithWeaselHandler::_IsBusyOrDisabled() const {
+  return m_disabled || m_syncResult.load() == 2 ||
+         (rime_api && rime_api->is_maintenance_mode());
+}
+
 DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
   if (m_ui)
     m_ui->Hide();
-  if (m_disabled)
+  if (_IsBusyOrDisabled())
     return 0;
   DLOG(INFO) << "Remove session: session_id = " << to_session_id(ipc_id);
   // TODO: force committing? otherwise current composition would be lost
@@ -245,6 +250,7 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
 }
 
 void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
+  if (_IsBusyOrDisabled()) return;
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
     if (m_ui) {
@@ -312,7 +318,7 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
 
 void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
   DLOG(INFO) << "Commit composition: ipc_id = " << ipc_id;
-  if (m_disabled)
+  if (_IsBusyOrDisabled())
     return;
   rime_api->commit_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
@@ -321,7 +327,7 @@ void RimeWithWeaselHandler::CommitComposition(WeaselSessionId ipc_id) {
 
 void RimeWithWeaselHandler::ClearComposition(WeaselSessionId ipc_id) {
   DLOG(INFO) << "Clear composition: ipc_id = " << ipc_id;
-  if (m_disabled)
+  if (_IsBusyOrDisabled())
     return;
   rime_api->clear_composition(to_session_id(ipc_id));
   _UpdateUI(ipc_id);
@@ -333,7 +339,7 @@ void RimeWithWeaselHandler::SelectCandidateOnCurrentPage(
     WeaselSessionId ipc_id) {
   DLOG(INFO) << "select candidate on current page, ipc_id = " << ipc_id
              << ", index = " << index;
-  if (m_disabled)
+  if (_IsBusyOrDisabled())
     return;
   rime_api->select_candidate_on_current_page(to_session_id(ipc_id), index);
 }
@@ -342,6 +348,7 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
     size_t index,
     WeaselSessionId ipc_id,
     EatLine eat) {
+  if (_IsBusyOrDisabled()) return false;
   DLOG(INFO) << "highlight candidate on current page, ipc_id = " << ipc_id
              << ", index = " << index;
   bool res = rime_api->highlight_candidate_on_current_page(
@@ -354,6 +361,7 @@ bool RimeWithWeaselHandler::HighlightCandidateOnCurrentPage(
 bool RimeWithWeaselHandler::ChangePage(bool backward,
                                        WeaselSessionId ipc_id,
                                        EatLine eat) {
+  if (_IsBusyOrDisabled()) return false;
   DLOG(INFO) << "change page, ipc_id = " << ipc_id
              << (backward ? "backward" : "foreward");
   bool res = rime_api->change_page(to_session_id(ipc_id), backward);
@@ -365,7 +373,7 @@ bool RimeWithWeaselHandler::ChangePage(bool backward,
 void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
   DLOG(INFO) << "Focus in: ipc_id = " << ipc_id
              << ", client_caps = " << client_caps;
-  if (m_disabled)
+  if (_IsBusyOrDisabled())
     return;
   _UpdateUI(ipc_id);
   m_active_session = ipc_id;
@@ -385,7 +393,7 @@ void RimeWithWeaselHandler::UpdateInputPosition(RECT const& rc,
              << ", m_active_session = " << m_active_session;
   if (m_ui)
     m_ui->UpdateInputPosition(rc);
-  if (m_disabled)
+  if (_IsBusyOrDisabled())
     return;
   if (m_active_session != ipc_id) {
     _UpdateUI(ipc_id);
@@ -561,6 +569,7 @@ void RimeWithWeaselHandler::EndMaintenance() {
 void RimeWithWeaselHandler::SetOption(WeaselSessionId ipc_id,
                                       const std::string& opt,
                                       bool val) {
+  if (_IsBusyOrDisabled()) return;
   // from no-session client, not actual typing session
   if (!ipc_id) {
     if (m_global_ascii_mode && opt == "ascii_mode") {
@@ -579,8 +588,8 @@ void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
 }
 
 bool RimeWithWeaselHandler::_IsDeployerRunning() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
-  bool deployer_detected = hMutex && GetLastError() == ERROR_ALREADY_EXISTS;
+  HANDLE hMutex = OpenMutexW(SYNCHRONIZE, FALSE, L"QiwoDeployerMutex");
+  bool deployer_detected = hMutex || GetLastError() != ERROR_FILE_NOT_FOUND;
   if (hMutex) {
     CloseHandle(hMutex);
   }

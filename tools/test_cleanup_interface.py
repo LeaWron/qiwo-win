@@ -14,11 +14,13 @@ kernel = ctypes.WinDLL('kernel32', use_last_error=True)
 kernel.CreateMutexW.restype = ctypes.c_void_p
 kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
 kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-gate = kernel.CreateMutexW(None, True, 'QiwoDeployerExclusiveMutex')
+gate = kernel.CreateMutexW(None, True, 'QiwoDeployerMutex')
 assert gate
 try:
     result = subprocess.run([str(program.resolve()), '/cleanup', 'a' * 64], capture_output=True, timeout=20)
     assert result.returncode == 1, 'Cleanup must refuse while sync/deployment owns the gate'
+    result = subprocess.run([str(program.resolve()), '/sync'], timeout=20)
+    assert result.returncode == 5, 'Auto-sync must retry a busy deployer'
 finally:
     kernel.CloseHandle(gate)
 print('PASS: native cleanup capability over inherited stdout, ID validation and task exclusion')

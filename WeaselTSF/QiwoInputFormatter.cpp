@@ -3,6 +3,7 @@
 
 #include <qiwo_input_format.h>
 
+#include <array>
 #include <cstring>
 
 namespace {
@@ -42,7 +43,62 @@ bool Utf8ToWide(const char* value, std::wstring* output) {
                              output->data(), length) == length;
 }
 
+std::wstring GetRangeText(TfEditCookie ec, ITfRange* range) {
+  if (!range) {
+    return {};
+  }
+
+  std::array<WCHAR, 9> buffer = {};
+  ULONG fetched = 0;
+  if (FAILED(range->GetText(ec, 0, buffer.data(),
+                            static_cast<ULONG>(buffer.size() - 1),
+                            &fetched))) {
+    return {};
+  }
+  return std::wstring(buffer.data(), fetched);
+}
+
 }  // namespace
+
+std::wstring QiwoInputFormatter::GetTextBeforeRange(TfEditCookie ec, ITfRange* range) {
+  if (!range) {
+    return {};
+  }
+
+  com_ptr<ITfRange> before;
+  if (FAILED(range->Clone(&before))) {
+    return {};
+  }
+  if (FAILED(before->Collapse(ec, TF_ANCHOR_START))) return {};
+  LONG shifted = 0;
+  if (FAILED(before->ShiftStart(ec, -8, &shifted, nullptr))) {
+    return {};
+  }
+  auto text = GetRangeText(ec, before);
+  if (!text.empty() && text.front() >= 0xdc00 && text.front() <= 0xdfff)
+    text.erase(0, 1);
+  return text;
+}
+
+std::wstring QiwoInputFormatter::GetTextAfterRange(TfEditCookie ec, ITfRange* range) {
+  if (!range) {
+    return {};
+  }
+
+  com_ptr<ITfRange> after;
+  if (FAILED(range->Clone(&after))) {
+    return {};
+  }
+  if (FAILED(after->Collapse(ec, TF_ANCHOR_END))) return {};
+  LONG shifted = 0;
+  if (FAILED(after->ShiftEnd(ec, 8, &shifted, nullptr))) {
+    return {};
+  }
+  auto text = GetRangeText(ec, after);
+  if (!text.empty() && text.back() >= 0xd800 && text.back() <= 0xdbff)
+    text.pop_back();
+  return text;
+}
 
 std::wstring QiwoInputFormatter::FormatCommitText(
     const std::wstring& commit_text,

@@ -64,8 +64,8 @@ void WeaselServerApp::OnAutoSyncTick() {
       static_cast<ULONGLONG>(interval_minutes) * 60 * 1000)
     return;
 
-  HANDLE gate = CreateMutexW(nullptr, FALSE, L"QiwoDeployerMutex");
-  const bool occupied = gate && GetLastError() == ERROR_ALREADY_EXISTS;
+  HANDLE gate = OpenMutexW(SYNCHRONIZE, FALSE, L"QiwoDeployerMutex");
+  const bool occupied = gate || GetLastError() != ERROR_FILE_NOT_FOUND;
   if (gate) CloseHandle(gate);
   if (occupied) return; // keep the due task queued and recheck on the next tick
   OnAutoSync();

@@ -71,6 +71,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
  private:
   void _Setup();
   void _Initialize(bool check_changes);
+  bool _IsBusyOrDisabled() const;
   bool _IsDeployerRunning();
   void _UpdateUI(WeaselSessionId ipc_id);
   void _LoadSchemaSpecificSettings(WeaselSessionId ipc_id,

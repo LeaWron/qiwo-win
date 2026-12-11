@@ -5,6 +5,7 @@
 #include <fstream>
 #include "WeaselDeployer.h"
 #include "Configurator.h"
+#include "DeployerMutex.h"
 
 CAppModule _Module;
 
@@ -50,16 +51,11 @@ int APIENTRY _tWinMain(HINSTANCE hInstance,
   if (!needs_mutex) {
     ret = Run(lpCmdLine);
   } else {
-    HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerExclusiveMutex");
-    if (!hMutex) {
-      ret = 1;
-    } else if (GetLastError() == ERROR_ALREADY_EXISTS) {
-      ret = 1;
-    } else {
+    DeployerMutex gate;
+    if (gate.acquired()) {
       ret = Run(lpCmdLine);
-    }
-    if (hMutex) {
-      CloseHandle(hMutex);
+    } else {
+      ret = gate.busy() && !wcscmp(lpCmdLine, L"/sync") ? 5 : 1;
     }
   }
   _Module.Term();

@@ -21,10 +21,11 @@ with tempfile.TemporaryDirectory(prefix='qiwo-sync-identity-') as tmp:
     (work / 'main.cpp').write_text('''
 #include "QiwoInstallationHelper.h"
 #include <iostream>
-int main(int argc, char** argv) {
-  if (argc != 3) return 1;
-  const auto id = QiwoInstallationHelper::MakeSafeId(argv[2]);
-  QiwoInstallationHelper::Ensure(argv[1], argv[2]);
+#include <iterator>
+int main() {
+  std::string device(std::istreambuf_iterator<char>(std::cin), {});
+  const auto id = QiwoInstallationHelper::MakeSafeId(device);
+  QiwoInstallationHelper::Ensure(std::filesystem::current_path(), device);
   std::cout << id;
 }
 ''', encoding='utf-8')
@@ -36,20 +37,32 @@ int main(int argc, char** argv) {
         command = ['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                    '-I', str(root / 'WeaselDeployer'), 'main.cpp', 'helper.cpp', '-o', str(binary)]
     subprocess.run(command, cwd=work, check=True)
+    def ensure(user, device):
+        return subprocess.check_output([str(binary)], cwd=user, input=device.encode()).decode()
+
     for i, case in enumerate(cases):
         user = work / str(i)
         user.mkdir()
-        actual = subprocess.check_output([str(binary), str(user), case['input']], text=True)
+        actual = ensure(user, case['input'])
         assert actual == case['expected'], (case, actual)
         assert f'installation_id: "{actual}"' in (user / 'installation.yaml').read_text()
         assert (user / 'sync' / actual).is_dir()
     # Existing exports must survive normalization of a configured Windows name.
-    user = work / 'migration'
+    user = work / '中文用户名'
     old = user / 'sync' / 'DESKTOP-ABC123'
     old.mkdir(parents=True)
     snapshot = b'# Rime user dictionary\nlearned\tword\tc=1\n'
     (old / 'test.userdb.txt').write_bytes(snapshot)
     (user / 'installation.yaml').write_text('installation_id: "DESKTOP-ABC123"\nsync_dir: "sync"\n')
-    assert subprocess.check_output([str(binary), str(user), 'DESKTOP-ABC123']) == b'desktop-abc123'
+    assert ensure(user, 'DESKTOP-ABC123') == 'desktop-abc123'
     assert (user / 'sync/desktop-abc123/test.userdb.txt').read_bytes() == snapshot
+    assert (user / 'sync').as_posix() in (user / 'installation.yaml').read_text(encoding='utf-8')
+    outside = work / 'keep'
+    outside.mkdir()
+    (outside / 'marker').write_bytes(snapshot)
+    for old_id in ('../../keep', r'..\..\keep', '.', ''):
+        (user / 'installation.yaml').write_text(f'installation_id: "{old_id}"\n')
+        assert ensure(user, 'safe') == 'safe'
+        assert (outside / 'marker').read_bytes() == snapshot
+        assert (user / 'sync/desktop-abc123/test.userdb.txt').read_bytes() == snapshot
 print(f'PASS: {len(cases)} shared device IDs, installation/export identity, and snapshot migration')

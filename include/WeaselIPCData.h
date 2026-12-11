@@ -187,10 +187,10 @@ struct Status {
 
 // 用於向前端告知設置信息
 struct Config {
-  Config() : inline_preedit(false), auto_commit_spacing(true) {}
+  Config() : inline_preedit(false), auto_commit_spacing(false) {}
   void reset() {
     inline_preedit = false;
-    auto_commit_spacing = true;
+    auto_commit_spacing = false;
   }
   bool inline_preedit;
   bool auto_commit_spacing;

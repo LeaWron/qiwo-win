@@ -129,16 +129,16 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Qiwo"
 ; NSIS reboot flag, which we clear at the end of the install section.
 Var QiwoNeedReboot
 
-!macro RenameAwayDll _name
-  ${If} ${FileExists} "$INSTDIR\${_name}"
+!macro RenameAwayDll _root _name
+  ${If} ${FileExists} "${_root}\${_name}"
     ClearErrors
     ; Move aside to a unique temp name: a fixed .old target collides with the
     ; still-locked leftover from the previous upgrade and falsely sets the
     ; reboot flag (seen upgrading to 0.2.6). Temp files are swept on the next
     ; natural reboot.
-    GetTempFileName $R9 "$INSTDIR"
+    GetTempFileName $R9 "${_root}"
     Delete $R9
-    Rename "$INSTDIR\${_name}" $R9
+    Rename "${_root}\${_name}" $R9
     ${If} ${Errors}
       StrCpy $QiwoNeedReboot "1"
       SetRebootFlag true
@@ -197,7 +197,7 @@ skip:
 uninst:
   ; Backup data directory from previous installation, user files may exist
   ReadRegStr $R1 HKLM SOFTWARE\Qiwo "QiwoRoot"
-  StrCmp $R1 "" call_uninstaller
+  StrCmp $R1 "" done
   IfFileExists $R1\data\*.* 0 call_uninstaller
   CreateDirectory $TEMP\qiwo-backup
   CopyFiles $R1\data\*.* $TEMP\qiwo-backup
@@ -228,9 +228,13 @@ call_uninstaller:
   RMDir /r "$R1\data\cn_dicts_wb"
   RMDir /r "$R1\data\en_dicts"
   RMDir /r "$R1\data\lua"
+  RMDir /r "$R1\data\hotwords"
   ; pre-flatten layout: drops the stale 153MB tree when upgrading over an
   ; installation that still had data\rime-frost\
   RMDir /r "$R1\data\rime-frost"
+  !insertmacro RenameAwayDll "$R1" "rime.dll"
+  !insertmacro RenameAwayDll "$R1" "WinSparkle.dll"
+  !insertmacro RenameAwayDll "$R1" "qiwo-sync\qiwo-rime-sync.exe"
   RMDir /r "$R1\qiwo-sync"
   Delete  "$R1\*.*"
   RMDir   "$R1\data\opencc"
@@ -275,16 +279,19 @@ Section "Qiwo"
   RMDir /r $TEMP\qiwo-backup
 
 program_files:
-  !insertmacro RenameAwayDll "qiwo.dll"
-  !insertmacro RenameAwayDll "qiwox64.dll"
-  !insertmacro RenameAwayDll "qiwoARM.dll"
-  !insertmacro RenameAwayDll "qiwoARM64.dll"
-  !insertmacro RenameAwayDll "qiwoARM64X.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "rime.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "WinSparkle.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwo-sync\qiwo-rime-sync.exe"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwo.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwox64.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwoARM.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwoARM64.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwoARM64X.dll"
   ; exe 同样可能被未及退出的旧进程占用（实证：WinSparkle 更新流程中
   ; /quit 与文件覆盖存在竞态，QiwoServer.exe 覆盖静默失败致版本不一致）
-  !insertmacro RenameAwayDll "QiwoServer.exe"
-  !insertmacro RenameAwayDll "QiwoDeployer.exe"
-  !insertmacro RenameAwayDll "qiwo-companion.exe"
+  !insertmacro RenameAwayDll "$INSTDIR" "QiwoServer.exe"
+  !insertmacro RenameAwayDll "$INSTDIR" "QiwoDeployer.exe"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwo-companion.exe"
   File "LICENSE.txt"
   File "README.txt"
   File "7-zip-license.txt"
@@ -404,11 +411,11 @@ program_files:
 
   ; run as user...
   IfSilent deploy_silently
-  ExecWait "$INSTDIR\QiwoDeployer.exe /install"
+  ExecWait '"$INSTDIR\QiwoDeployer.exe" /install'
   GoTo deploy_done
 
   deploy_silently:
-  ExecWait "$INSTDIR\QiwoDeployer.exe /deploy"
+  ExecWait '"$INSTDIR\QiwoDeployer.exe" /deploy'
   deploy_done:
 
   ; don't redirect on 64 bit system for auto run setting
@@ -537,8 +544,12 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\data\cn_dicts_wb"
   RMDir /r "$INSTDIR\data\en_dicts"
   RMDir /r "$INSTDIR\data\lua"
+  RMDir /r "$INSTDIR\data\hotwords"
   ; pre-flatten layout, see the note in the upgrade path above
   RMDir /r "$INSTDIR\data\rime-frost"
+  !insertmacro RenameAwayDll "$INSTDIR" "rime.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "WinSparkle.dll"
+  !insertmacro RenameAwayDll "$INSTDIR" "qiwo-sync\qiwo-rime-sync.exe"
   RMDir /r "$INSTDIR\qiwo-sync"
   Delete  "$INSTDIR\*.*"
   RMDir  "$INSTDIR\data\opencc"

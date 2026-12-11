@@ -1,6 +1,7 @@
 ﻿#include "stdafx.h"
 #include "WeaselDeployer.h"
 #include "Configurator.h"
+#include "DeployerMutex.h"
 #include "SwitcherSettingsDialog.h"
 #include "UIStyleSettings.h"
 #include "UIStyleSettingsDialog.h"
@@ -346,14 +347,13 @@ static bool CompleteApply(const std::wstring& id, bool ok, bool cancelled = fals
 }
 
 int Configurator::UpdateWorkspace(bool report_errors) {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
-  if (!hMutex) {
+  DeployerMutex gate;
+  if (!gate.acquired() && !gate.busy()) {
     LOG(ERROR) << "Error creating QiwoDeployerMutex.";
     return 1;
   }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+  if (gate.busy()) {
     LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
     if (report_errors) {
       // MessageBox(NULL,
       // L"正在執行另一項部署任務，方纔所做的修改將在輸入法再次啓動後生效。",
@@ -365,15 +365,15 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   }
 
   auto native_id = BeginNative(L"waiting-deploy");
-  if (native_id.empty()) { CloseHandle(hMutex); return 1; }
+  if (native_id.empty()) { return 1; }
   const auto cancel_file = WeaselUserDataPath() / L".qiwo-sync" / L"native-cancel" / native_id;
   weasel::Client client;
   if (client.Connect()) {
-    if (client.SyncControl(0) != 0x51535732) { NativePhase(native_id, L"failed"); CloseHandle(hMutex); return 1; }
+    if (client.SyncControl(0) != 0x51535732) { NativePhase(native_id, L"failed"); return 1; }
     while (client.SyncControl(4) != 1) {
-      if (std::filesystem::exists(cancel_file)) { NativePhase(native_id, L"cancelled"); CloseHandle(hMutex); return 4; }
+      if (std::filesystem::exists(cancel_file)) { NativePhase(native_id, L"cancelled"); return 4; }
       Sleep(200);
-      if (!client.Connect()) { NativePhase(native_id, L"failed"); CloseHandle(hMutex); return 1; }
+      if (!client.Connect()) { NativePhase(native_id, L"failed"); return 1; }
     }
   }
 
@@ -382,28 +382,30 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   {
     RimeApi* rime = rime_get_api();
     auto task = BeginApply(L"deploy");
-    const bool deployed = rime->deploy() != 0;
-    const bool configured = rime->deploy_config_file("weasel.yaml", "config_version") != 0;
-    rime->join_maintenance_thread();
-    const bool ok = deployed && configured;
-    if (task.empty() || !CompleteApply(task, ok) || !ok) result = 1;
+    if (task.empty()) {
+      result = 1;
+    } else {
+      const bool deployed = rime->deploy() != 0;
+      const bool configured = rime->deploy_config_file("weasel.yaml", "config_version") != 0;
+      rime->join_maintenance_thread();
+      const bool ok = deployed && configured;
+      if (!CompleteApply(task, ok) || !ok) result = 1;
+    }
   }
 
   if (client.Connect() && client.SyncControl(6) != 1) result = 1;
   NativePhase(native_id, result == 0 ? L"succeeded" : L"failed");
-  CloseHandle(hMutex); // exclusion covers deployment and service recovery
   return result;
 }
 
 int Configurator::DictManagement() {
-  HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
-  if (!hMutex) {
+  DeployerMutex gate;
+  if (!gate.acquired() && !gate.busy()) {
     LOG(ERROR) << "Error creating QiwoDeployerMutex.";
     return 1;
   }
-  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+  if (gate.busy()) {
     LOG(WARNING) << "another deployer process is running; aborting operation.";
-    CloseHandle(hMutex);
     // MessageBox(NULL, L"正在執行另一項部署任務，請稍候再試。", L"【小狼毫】",
     // MB_OK | MB_ICONINFORMATION);
     MSG_BY_IDS(IDS_STR_DEPLOYING_WAIT, IDS_STR_WEASEL,
@@ -426,7 +428,7 @@ int Configurator::DictManagement() {
     dlg.DoModal();
   }
 
-  CloseHandle(hMutex);  // should be closed before resuming service.
+  gate.Close();  // should be closed before resuming service.
 
   if (client.Connect()) {
     LOG(INFO) << "Resuming service.";
@@ -486,10 +488,8 @@ int Configurator::SyncUserDict() { return SyncWebDav(true); }
 int Configurator::MergePending() { return SyncWebDav(true, true); }
 
 int Configurator::SyncWebDav(bool user_dict_only, bool merge_only) {
-  HANDLE mutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
-  if (!mutex) return 1;
-  if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(mutex); return 5; }
-  struct Release { HANDLE handle; ~Release() { CloseHandle(handle); } } release{mutex};
+  DeployerMutex gate;
+  if (!gate.acquired()) return gate.busy() ? 5 : 1;
   weasel::Client client;
   if (!client.Connect() || client.SyncControl(0) != 0x51535732) return 1;
   auto settings = LoadQiwoWebDavSettings();
@@ -497,7 +497,7 @@ int Configurator::SyncWebDav(bool user_dict_only, bool merge_only) {
   if (remote_url.empty()) remote_url = BuildQiwoRemoteUrl(settings);
   if ((!merge_only && remote_url.empty()) || !std::filesystem::exists(QiwoSyncToolPath())) return 1;
   auto device_id = ResolveQiwoDeviceId(settings.device_id);
-  QiwoInstallationHelper::Ensure(WeaselUserDataPath().u8string(), wtou8(device_id));
+  QiwoInstallationHelper::Ensure(WeaselUserDataPath(), wtou8(device_id));
   auto id = BeginNative(merge_only ? L"waiting-merge" : L"waiting-export");
   if (id.empty()) return 1;
   const auto cancel_file = WeaselUserDataPath() / L".qiwo-sync" / L"native-cancel" / id;
@@ -516,8 +516,13 @@ int Configurator::SyncWebDav(bool user_dict_only, bool merge_only) {
     return cancelled ? 4 : ok ? 0 : 1;
   }
   const bool export_ok = RunServerSync(client, cancel_file, [&] { phase(L"exporting"); }, true);
+  if (std::filesystem::exists(cancel_file)) {
+    phase(L"cancelled");
+    return 4;
+  }
   if (!export_ok) {
-    phase(std::filesystem::exists(cancel_file) ? L"cancelled" : L"failed"); return 1;
+    phase(L"failed");
+    return 1;
   }
   phase(L"network"); // Rime remains running; no StartMaintenance/EndMaintenance.
   std::wstring args = user_dict_only ? L"sync-user-dict " : L"sync ";
@@ -625,11 +630,10 @@ int Configurator::CleanupCapability() {
 
 int Configurator::CleanupResiduals(const std::wstring& id) {
   if (id.size() != 64 || id.find_first_not_of(L"0123456789abcdef") != std::wstring::npos) return 3;
-  HANDLE gate = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
-  if (!gate) return 1;
-  if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(gate); return 1; }
+  DeployerMutex gate;
+  if (!gate.acquired()) return 1;
   weasel::Client client;
-  if (!client.Connect()) { CloseHandle(gate); return 1; }
+  if (!client.Connect()) return 1;
   int result = 1;
   try {
     auto settings = LoadQiwoWebDavSettings();
@@ -642,11 +646,12 @@ int Configurator::CleanupResiduals(const std::wstring& id) {
       if (!settings.username.empty()) args += L" --username " + QuoteArg(settings.username);
       auto previous = GetEnvVar(L"QIWO_WEBDAV_PASSWORD");
       if (!settings.password.empty()) SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", settings.password.c_str());
-      args += L" --password-env QIWO_WEBDAV_PASSWORD --request-id " + id;
+      if (!GetEnvVar(L"QIWO_WEBDAV_PASSWORD").empty())
+        args += L" --password-env QIWO_WEBDAV_PASSWORD";
+      args += L" --request-id " + id;
       result = RunProcess(tool, args).exit_code;
       SetEnvironmentVariableW(L"QIWO_WEBDAV_PASSWORD", previous.empty() ? NULL : previous.c_str());
     }
   } catch (...) { result = 1; }
-  CloseHandle(gate);
   return result;
 }

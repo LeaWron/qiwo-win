@@ -240,7 +240,8 @@ bool WeaselTSF::_EnsureServerConnected() {
     _Reconnect();
     retry++;
     if (retry >= 6) {
-      HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerExclusiveMutex");
+      HANDLE hMutex = CreateMutex(NULL, TRUE, L"QiwoDeployerMutex");
+      const bool can_restart = hMutex && GetLastError() != ERROR_ALREADY_EXISTS;
       const auto count_server_process = []() -> int {
         int count = 0;
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -257,7 +258,7 @@ bool WeaselTSF::_EnsureServerConnected() {
         CloseHandle(snap);
         return count;
       };
-      if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS &&
+      if (can_restart && !m_client.Echo() &&
           !count_server_process()) {
         std::wstring dir = _GetRootDir();
         std::thread th([dir, this]() {
@@ -270,6 +271,7 @@ bool WeaselTSF::_EnsureServerConnected() {
         th.detach();
       }
       if (hMutex) {
+        if (can_restart) ReleaseMutex(hMutex);
         CloseHandle(hMutex);
       }
       retry = 0;

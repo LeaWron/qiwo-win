@@ -122,15 +122,15 @@ std::string QiwoInstallationHelper::MakeSafeId(const std::string& device_id) {
 }
 
 std::string QiwoInstallationHelper::SyncDirForYaml(
-    const std::string& rime_user_dir) {
-  auto path = (fs::path(rime_user_dir) / SyncDirName()).u8string();
+    const std::filesystem::path& rime_user_dir) {
+  auto path = (rime_user_dir / SyncDirName()).u8string();
   std::replace(path.begin(), path.end(), '\\', '/');
   return path;
 }
 
-void QiwoInstallationHelper::Ensure(const std::string& rime_user_dir,
+void QiwoInstallationHelper::Ensure(const std::filesystem::path& rime_user_dir,
                                     const std::string& device_id) {
-  auto file = fs::path(rime_user_dir) / "installation.yaml";
+  auto file = rime_user_dir / "installation.yaml";
   auto safe_id = MakeSafeId(device_id);
   auto sync_dir = SyncDirForYaml(rime_user_dir);
 
@@ -157,7 +157,7 @@ void QiwoInstallationHelper::Ensure(const std::string& rime_user_dir,
     if (!old_id.empty() && old_id != safe_id) {
       MigrateSyncData(rime_user_dir, old_id, safe_id);
     }
-    auto export_dir = fs::path(rime_user_dir) / SyncDirName() / safe_id;
+    auto export_dir = rime_user_dir / SyncDirName() / safe_id;
     std::error_code ec;
     fs::create_directories(export_dir, ec);
     return;
@@ -173,22 +173,29 @@ void QiwoInstallationHelper::Ensure(const std::string& rime_user_dir,
   }
 
   // 确保 sync 导出目录存在
-  auto export_dir = fs::path(rime_user_dir) / SyncDirName() / safe_id;
+  auto export_dir = rime_user_dir / SyncDirName() / safe_id;
   std::error_code ec;
   fs::create_directories(export_dir, ec);
 }
 
-void QiwoInstallationHelper::MigrateSyncData(const std::string& rime_user_dir,
-                                             const std::string& old_id,
-                                             const std::string& new_id) {
-  auto sync_dir = fs::path(rime_user_dir) / SyncDirName();
-  auto old_dir = sync_dir / old_id;
+void QiwoInstallationHelper::MigrateSyncData(
+    const std::filesystem::path& rime_user_dir,
+    const std::string& old_id,
+    const std::string& new_id) {
+  auto sync_dir = rime_user_dir / SyncDirName();
+  if (new_id == "." || new_id == ".." || old_id.empty() ||
+      old_id.find_first_of("/\\:") != std::string::npos ||
+      old_id.find("..") != std::string::npos ||
+      old_id.find('\0') != std::string::npos ||
+      old_id.back() == ' ' || old_id.back() == '.') return;
+  auto old_dir = sync_dir / fs::u8path(old_id);
   auto new_dir = sync_dir / new_id;
 
-  if (!fs::exists(old_dir)) return;
-
   std::error_code ec;
+  if (!fs::is_directory(old_dir, ec)) return;
   fs::create_directories(new_dir, ec);
+  if (ec) return;
+  if (fs::equivalent(old_dir, new_dir, ec) || ec) return;
 
   for (const auto& entry : fs::directory_iterator(old_dir, ec)) {
     if (ec) break;

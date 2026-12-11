@@ -6,62 +6,11 @@
 #include "EditSession.h"
 #include "QiwoInputFormatter.h"
 
-#include <array>
-
 static weasel::KeyEvent prevKeyEvent;
 static BOOL prevfEaten = FALSE;
 static int keyCountToSimulate = 0;
 
 namespace {
-
-std::wstring GetDirectRangeText(TfEditCookie ec, ITfRange* range) {
-  if (!range) {
-    return {};
-  }
-
-  std::array<WCHAR, 9> buffer = {};
-  ULONG fetched = 0;
-  if (FAILED(range->GetText(ec, 0, buffer.data(),
-                            static_cast<ULONG>(buffer.size() - 1),
-                            &fetched))) {
-    return {};
-  }
-  return std::wstring(buffer.data(), fetched);
-}
-
-std::wstring GetTextBeforeRange(TfEditCookie ec, ITfRange* range) {
-  if (!range) {
-    return {};
-  }
-
-  com_ptr<ITfRange> before;
-  if (FAILED(range->Clone(&before))) {
-    return {};
-  }
-  before->Collapse(ec, TF_ANCHOR_START);
-  LONG shifted = 0;
-  if (FAILED(before->ShiftStart(ec, -8, &shifted, nullptr))) {
-    return {};
-  }
-  return GetDirectRangeText(ec, before);
-}
-
-std::wstring GetTextAfterRange(TfEditCookie ec, ITfRange* range) {
-  if (!range) {
-    return {};
-  }
-
-  com_ptr<ITfRange> after;
-  if (FAILED(range->Clone(&after))) {
-    return {};
-  }
-  after->Collapse(ec, TF_ANCHOR_END);
-  LONG shifted = 0;
-  if (FAILED(after->ShiftEnd(ec, 8, &shifted, nullptr))) {
-    return {};
-  }
-  return GetDirectRangeText(ec, after);
-}
 
 class CDirectFormattedTextEditSession : public CEditSession {
  public:
@@ -86,8 +35,8 @@ class CDirectFormattedTextEditSession : public CEditSession {
 
     com_ptr<ITfRange> range;
     range.Attach(selection.range);
-    const std::wstring beforeCursor = GetTextBeforeRange(ec, range);
-    const std::wstring afterCursor = GetTextAfterRange(ec, range);
+    const std::wstring beforeCursor = QiwoInputFormatter::GetTextBeforeRange(ec, range);
+    const std::wstring afterCursor = QiwoInputFormatter::GetTextAfterRange(ec, range);
     const std::wstring formatted = QiwoInputFormatter::FormatCommitText(
         _text, _autoCommitSpacingEnabled, beforeCursor, afterCursor);
     if (formatted == _text) {
@@ -240,10 +189,16 @@ STDAPI WeaselTSF::OnTestKeyDown(ITfContext* pContext,
     *pfEaten = TRUE;
     return S_OK;
   }
-  _ProcessKeyEvent(wParam, lParam, pfEaten);
+  _pendingDirectKey = {};
+  weasel::KeyEvent keyEvent;
+  _ProcessKeyEvent(wParam, lParam, pfEaten, &keyEvent);
   _UpdateComposition(pContext);
-  if (*pfEaten)
-    _fTestKeyDownPending = TRUE;
+  if (!*pfEaten && _autoCommitSpacingEnabled && !_status.disabled &&
+      !_status.composing && IsDirectFormattableKey(keyEvent)) {
+    _pendingDirectKey = keyEvent;
+    *pfEaten = TRUE;
+  }
+  _fTestKeyDownPending = *pfEaten;
   return S_OK;
 }
 
@@ -254,7 +209,9 @@ STDAPI WeaselTSF::OnKeyDown(ITfContext* pContext,
   _fTestKeyUpPending = FALSE;
   if (_fTestKeyDownPending) {
     _fTestKeyDownPending = FALSE;
-    *pfEaten = TRUE;
+    *pfEaten = !_pendingDirectKey.keycode ||
+               _TryCommitDirectFormattedText(pContext, _pendingDirectKey);
+    _pendingDirectKey = {};
   } else {
     weasel::KeyEvent keyEvent = {};
     _ProcessKeyEvent(wParam, lParam, pfEaten, &keyEvent);

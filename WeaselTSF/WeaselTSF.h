@@ -208,6 +208,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   com_ptr<ITfContext> _pTextEditSinkContext;
   DWORD _dwTextEditSinkCookie, _dwTextLayoutSinkCookie;
   BYTE _lpbKeyState[256];
+  weasel::KeyEvent _pendingDirectKey;
   BOOL _fTestKeyDownPending, _fTestKeyUpPending;
 
   com_ptr<ITfContext> _pEditSessionContext;
@@ -233,7 +234,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   /* IME status */
   weasel::Status _status;
-  bool _autoCommitSpacingEnabled = true;
+  bool _autoCommitSpacingEnabled = false;
 
   // guidatom for the display attibute.
   TfGuidAtom _gaDisplayAttributeInput;
