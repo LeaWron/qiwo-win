@@ -87,8 +87,10 @@ jobs:
       - name: Get latest Rime release tag
         id: rime-tag
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $response = Invoke-RestMethod -Uri "https://api.github.com/repos/rime/librime/releases/latest" -Headers @{Accept="application/vnd.github.v3+json"}
+          $response = Invoke-RestMethod -Uri "https://api.github.com/repos/rime/librime/releases/latest" -Headers @{Accept="application/vnd.github.v3+json"; Authorization="Bearer $env:GH_TOKEN"}
           "tag=$($response.tag_name)" >> $env:GITHUB_OUTPUT
 
       - name: Cache Rime + installer resources
@@ -116,9 +118,17 @@ jobs:
       - name: Get Rime files
         if: steps.cache-assets.outputs.cache-hit != 'true'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          .\get-rime.ps1 -use dev
+          $conf = Join-Path $HOME '.get-rime.conf.ps1'
+          Set-Content -Path $conf -Value '$global:authorization = $env:GH_TOKEN' -Encoding ascii
+          try {
+            .\get-rime.ps1 -use dev -tag "${{ steps.rime-tag.outputs.tag }}"
+          } finally {
+            Remove-Item -Path $conf -Force -ErrorAction SilentlyContinue
+          }
           foreach ($f in 'include\rime_api.h', 'include\rime_levers_api.h', 'lib\rime.lib', 'lib64\rime.lib', 'output\rime.dll') {
             if (-not (Test-Path $f)) { throw "Missing required Rime asset: $f" }
           }
