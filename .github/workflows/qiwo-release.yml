@@ -111,12 +111,17 @@ jobs:
             ${{ github.workspace }}\output\Win32
             ${{ github.workspace }}\output\rime.dll
             ${{ github.workspace }}\output\rime.pdb
-          key: ${{ runner.os }}-rime-assets-${{ steps.rime-tag.outputs.tag }}
+          key: ${{ runner.os }}-rime-assets-v2-${{ steps.rime-tag.outputs.tag }}
 
       - name: Get Rime files
         if: steps.cache-assets.outputs.cache-hit != 'true'
         shell: pwsh
-        run: .\get-rime.ps1 -use dev
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\get-rime.ps1 -use dev
+          foreach ($f in 'include\rime_api.h', 'include\rime_levers_api.h', 'lib\rime.lib', 'lib64\rime.lib', 'output\rime.dll') {
+            if (-not (Test-Path $f)) { throw "Missing required Rime asset: $f" }
+          }
 
       - name: Prepare installer resources
         if: steps.cache-assets.outputs.cache-hit != 'true'
@@ -221,7 +226,7 @@ jobs:
             ${{ github.workspace }}\output\Win32
             ${{ github.workspace }}\output\rime.dll
             ${{ github.workspace }}\output\rime.pdb
-          key: ${{ runner.os }}-rime-assets-${{ needs.prepare-assets.outputs.rime-tag }}
+          key: ${{ runner.os }}-rime-assets-v2-${{ needs.prepare-assets.outputs.rime-tag }}
           fail-on-cache-miss: true
 
       - name: Restore repo headers over cached assets
