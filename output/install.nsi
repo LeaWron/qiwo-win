@@ -129,6 +129,47 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Qiwo"
 ; NSIS reboot flag, which we clear at the end of the install section.
 Var QiwoNeedReboot
 Var QiwoDataBackup
+Var QiwoOldData
+
+; Keep a locked file in place. Upgrade cleanup must not delete it later.
+!macro StageGrammarFile name
+  ${If} ${FileExists} "$QiwoOldData\${name}"
+    ClearErrors
+    Rename "$QiwoOldData\${name}" "$QiwoDataBackup\${name}"
+    ${If} ${Errors}
+      DetailPrint "Cannot stage ${name}; keeping original in $QiwoOldData"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; The directory page runs after .onInit, so the final volume is only known here.
+!macro RestoreGrammarFile name failIfExists
+  StrCpy $3 "$QiwoOldData\${name}"
+  ${If} $QiwoDataBackup != ""
+  ${AndIf} ${FileExists} "$QiwoDataBackup\${name}"
+    StrCpy $3 "$QiwoDataBackup\${name}"
+  ${EndIf}
+  StrCpy $4 "$INSTDIR\data\${name}"
+  ${If} $3 != $4
+  ${AndIf} ${FileExists} "$3"
+    ClearErrors
+    Rename "$3" "$4"
+    ${If} ${Errors}
+      ; Copy just this file on a volume change. Never clobber a locked target.
+      System::Call 'kernel32::CopyFileW(w r3, w r4, i ${failIfExists}) i .r5'
+      ${If} $5 == 0
+        DetailPrint "WARNING: Cannot restore ${name}. Original retained at $3. Continuing installation."
+      ${Else}
+        ClearErrors
+        Delete "$3"
+        ${If} ${Errors}
+          DetailPrint "Restored ${name}; old copy remains at $3."
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+!macroend
 
 !macro RenameAwayDll _root _name
   ${If} ${FileExists} "${_root}\${_name}"
@@ -196,26 +237,30 @@ skip:
   Abort
 
 uninst:
-  ; Backup data directory from previous installation, user files may exist
   ReadRegStr $R1 HKLM SOFTWARE\Qiwo "QiwoRoot"
   StrCmp $R1 "" done
-  IfFileExists $R1\data\*.* 0 call_uninstaller
-  ; Use a per-install backup and never delete the old data on a failed copy.
-  ClearErrors
-  GetTempFileName $QiwoDataBackup
-  IfErrors backup_failed
-  Delete "$QiwoDataBackup"
-  CreateDirectory "$QiwoDataBackup"
-  IfErrors backup_failed
-  CopyFiles /SILENT "$R1\data\*.*" "$QiwoDataBackup"
-  IfErrors backup_failed call_uninstaller
-backup_failed:
-  Abort "Cannot back up existing Qiwo data."
-
-call_uninstaller:
   ExecWait '"$R1\QiwoServer.exe" /quit'
   Sleep 2500
   ExecWait '"$R1\QiwoSetup.exe" /u'
+
+  ; Stage only the optional model and its settings, on the source volume.
+  IfFileExists "$R1\data\${QIWO_MODEL_FILENAME}" 0 cleanup_old
+  StrCpy $QiwoOldData "$R1\data"
+  ClearErrors
+  GetTempFileName $QiwoDataBackup "$QiwoOldData"
+  IfErrors stage_unavailable
+  Delete "$QiwoDataBackup"
+  IfErrors stage_unavailable
+  CreateDirectory "$QiwoDataBackup"
+  IfErrors stage_unavailable
+  !insertmacro StageGrammarFile "${QIWO_MODEL_FILENAME}"
+  !insertmacro StageGrammarFile "qiwo_grammar.yaml"
+  Goto cleanup_old
+stage_unavailable:
+  StrCpy $QiwoDataBackup ""
+  DetailPrint "Cannot create grammar staging directory. Keeping originals in $QiwoOldData."
+cleanup_old:
+  ClearErrors
   ; Remove registry keys
   DeleteRegKey HKLM SOFTWARE\Qiwo
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Qiwo"
@@ -231,7 +276,8 @@ call_uninstaller:
   ; Remove files and uninstaller
   Delete  "$R1\data\opencc\*.*"
   Delete  "$R1\data\preview\*.*"
-  Delete  "$R1\data\*.*"
+  ; Leave root files in place: a failed Rename may have left the only copy.
+  ; Bundled root files are refreshed by the main section.
   RMDir /r "$R1\data\cn_dicts"
   RMDir /r "$R1\data\cn_dicts_cell"
   RMDir /r "$R1\data\cn_dicts_common"
@@ -240,7 +286,7 @@ call_uninstaller:
   RMDir /r "$R1\data\lua"
   RMDir /r "$R1\data\hotwords"
   ; pre-flatten layout: drops the stale 153MB tree when upgrading over an
-  ; installation that still had data\rime-frost\
+  ; installation that still had the data\rime-frost directory.
   RMDir /r "$R1\data\rime-frost"
   !insertmacro RenameAwayDll "$R1" "rime.dll"
   !insertmacro RenameAwayDll "$R1" "WinSparkle.dll"
@@ -283,15 +329,35 @@ Section "Qiwo"
   ; Set output path to the installation directory.
   SetOutPath $INSTDIR
 
-  StrCmp $QiwoDataBackup "" program_files
-  ClearErrors
+  StrCmp $QiwoOldData "" program_files
   CreateDirectory "$INSTDIR\data"
-  CopyFiles /SILENT "$QiwoDataBackup\*.*" "$INSTDIR\data"
-  IfErrors restore_failed
-  RMDir /r "$QiwoDataBackup"
-  Goto program_files
-restore_failed:
-  Abort "Cannot restore existing Qiwo data. Backup: $QiwoDataBackup"
+  ; A mapped model may still be in place. Treat an unreadable file as busy.
+  IfFileExists "$INSTDIR\data\${QIWO_MODEL_FILENAME}" 0 restore_model
+  ClearErrors
+  FileOpen $R5 "$INSTDIR\data\${QIWO_MODEL_FILENAME}" r
+  IfErrors keep_model
+  FileSeek $R5 0 END $R6
+  FileClose $R5
+  IfErrors keep_model
+  StrCmp $R6 "0" 0 keep_model
+  Delete "$INSTDIR\data\${QIWO_MODEL_FILENAME}"
+restore_model:
+  !insertmacro RestoreGrammarFile "${QIWO_MODEL_FILENAME}" 1
+  IfFileExists "$INSTDIR\data\${QIWO_MODEL_FILENAME}" restore_config restore_done
+keep_model:
+  DetailPrint "Existing Wanxiang model is nonempty or in use; skipping replacement."
+restore_config:
+  !insertmacro RestoreGrammarFile "qiwo_grammar.yaml" 0
+restore_done:
+  ${If} $QiwoDataBackup != ""
+    ; Non-recursive by design: any unmigrated file must survive.
+    ClearErrors
+    RMDir "$QiwoDataBackup"
+    ${If} ${Errors}
+      DetailPrint "Grammar backup retained at $QiwoDataBackup"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
 
 program_files:
   !insertmacro RenameAwayDll "$INSTDIR" "rime.dll"
@@ -378,7 +444,7 @@ program_files:
   ${EndIf}
   File /x "qiwo_grammar.yaml" /x "qiwo_grammar.wanxiang.yaml" /x "qiwo_platform.desktop.yaml" "data\*.yaml"
   File /nonfatal "data\*.txt"
-  File /nonfatal "data\*.gram"
+  File /nonfatal /x "${QIWO_MODEL_FILENAME}" "data\*.gram"
   ; GPL-3.0 license text and statement of modifications for the bundled data
   File /nonfatal "data\*.md"
   ; bundled Rime dictionaries and lua, staged flat by build.bat so librime can
