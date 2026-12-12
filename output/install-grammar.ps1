@@ -11,15 +11,7 @@ $stage = $null
 $modelInstalled = $false
 $hadModel = $false
 $success = $false
-try {
-    $name = 'wanxiang-lts-zh-hans.gram'
-    $model = Join-Path $DataDir $name
-    $config = Join-Path $DataDir 'qiwo_grammar.yaml'
-    $stage = Join-Path $DataDir ('.qiwo-grammar.' + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $stage | Out-Null
-    $incoming = Join-Path $stage 'model'
-    $backup = Join-Path $stage 'previous-model'
-    $configStage = Join-Path $stage 'config'
+function Get-WanxiangModel {
     $url = $DownloadUrl
     if (-not [string]::IsNullOrWhiteSpace($env:QIWO_GRAMMAR_MIRROR)) {
         $url = $env:QIWO_GRAMMAR_MIRROR.Trim().TrimEnd('/') + '/' + $url
@@ -72,16 +64,35 @@ try {
     Write-Output "Downloading Wanxiang grammar: 100% ($totalMB / $totalMB MB). Verifying SHA-256..."
     $actual = (Get-FileHash -LiteralPath $incoming -Algorithm SHA256).Hash
     if ($actual -ine $ExpectedSha256) { throw "Grammar SHA-256 mismatch: $actual" }
-    Copy-Item -LiteralPath $GrammarConfig -Destination $configStage
-    # Model and config are staged on the same volume. Enable grammar last;
-    # File.Replace keeps the default config intact if the swap fails.
-    $hadModel = Test-Path -LiteralPath $model
-    if ($hadModel) {
-        [IO.File]::Replace($incoming, $model, $backup)
+}
+
+try {
+    $name = 'wanxiang-lts-zh-hans.gram'
+    $model = Join-Path $DataDir $name
+    $config = Join-Path $DataDir 'qiwo_grammar.yaml'
+    $stage = Join-Path $DataDir ('.qiwo-grammar.' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    $incoming = Join-Path $stage 'model'
+    $backup = Join-Path $stage 'previous-model'
+    $configStage = Join-Path $stage 'config'
+    $hadModel = Test-Path -LiteralPath $model -PathType Leaf
+    $reuse = $hadModel -and (Get-Item -LiteralPath $model).Length -eq $ExpectedSize -and
+        (Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ieq $ExpectedSha256
+    if ($reuse) {
+        Write-Output 'Wanxiang grammar already installed (SHA-256 verified), skipping download.'
     } else {
-        [IO.File]::Move($incoming, $model)
+        Get-WanxiangModel
     }
-    $modelInstalled = $true
+    Copy-Item -LiteralPath $GrammarConfig -Destination $configStage
+    # Enable only after a verified model is in place.
+    if (-not $reuse) {
+        if ($hadModel) {
+            [IO.File]::Replace($incoming, $model, $backup)
+        } else {
+            [IO.File]::Move($incoming, $model)
+        }
+        $modelInstalled = $true
+    }
     if (Test-Path -LiteralPath $config) {
         [IO.File]::Replace($configStage, $config, [System.Management.Automation.Language.NullString]::Value)
     } else {
@@ -94,7 +105,7 @@ try {
         Remove-Item -LiteralPath $model -Force -ErrorAction SilentlyContinue
         if ($hadModel) { Move-Item -LiteralPath $backup -Destination $model -Force }
     }
-    Write-Output ('Grammar installation failed; offline configuration retained: ' + $_.Exception.Message)
+    Write-Output ('Grammar installation failed; previous configuration retained: ' + $_.Exception.Message)
 } finally {
     if ($stage -and (Test-Path -LiteralPath $stage)) {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue

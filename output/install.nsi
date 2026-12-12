@@ -128,6 +128,7 @@ LangString LNKFORUNINSTALL ${LANG_ENGLISH} "Uninstall Qiwo"
 ; really is needed); Delete /REBOOTOK on locked leftovers also raises the
 ; NSIS reboot flag, which we clear at the end of the install section.
 Var QiwoNeedReboot
+Var QiwoDataBackup
 
 !macro RenameAwayDll _root _name
   ${If} ${FileExists} "${_root}\${_name}"
@@ -199,8 +200,17 @@ uninst:
   ReadRegStr $R1 HKLM SOFTWARE\Qiwo "QiwoRoot"
   StrCmp $R1 "" done
   IfFileExists $R1\data\*.* 0 call_uninstaller
-  CreateDirectory $TEMP\qiwo-backup
-  CopyFiles $R1\data\*.* $TEMP\qiwo-backup
+  ; Use a per-install backup and never delete the old data on a failed copy.
+  ClearErrors
+  GetTempFileName $QiwoDataBackup
+  IfErrors backup_failed
+  Delete "$QiwoDataBackup"
+  CreateDirectory "$QiwoDataBackup"
+  IfErrors backup_failed
+  CopyFiles /SILENT "$R1\data\*.*" "$QiwoDataBackup"
+  IfErrors backup_failed call_uninstaller
+backup_failed:
+  Abort "Cannot back up existing Qiwo data."
 
 call_uninstaller:
   ExecWait '"$R1\QiwoServer.exe" /quit'
@@ -273,10 +283,15 @@ Section "Qiwo"
   ; Set output path to the installation directory.
   SetOutPath $INSTDIR
 
-  IfFileExists $TEMP\qiwo-backup\*.* 0 program_files
-  CreateDirectory $INSTDIR\data
-  CopyFiles $TEMP\qiwo-backup\*.* $INSTDIR\data
-  RMDir /r $TEMP\qiwo-backup
+  StrCmp $QiwoDataBackup "" program_files
+  ClearErrors
+  CreateDirectory "$INSTDIR\data"
+  CopyFiles /SILENT "$QiwoDataBackup\*.*" "$INSTDIR\data"
+  IfErrors restore_failed
+  RMDir /r "$QiwoDataBackup"
+  Goto program_files
+restore_failed:
+  Abort "Cannot restore existing Qiwo data. Backup: $QiwoDataBackup"
 
 program_files:
   !insertmacro RenameAwayDll "$INSTDIR" "rime.dll"
@@ -353,7 +368,15 @@ program_files:
   File /nonfatal "qiwo-sync\*.*"
   ; shared data files -- this directory is librime's shared_data_dir
   SetOutPath $INSTDIR\data
-  File /x "qiwo_grammar.wanxiang.yaml" /x "qiwo_platform.desktop.yaml" "data\*.yaml"
+  ; Protect both enabled and explicitly disabled settings when a model exists.
+  ; The optional section can still enable it after verifying the local bytes.
+  ${If} ${FileExists} "$INSTDIR\data\${QIWO_MODEL_FILENAME}"
+  ${AndIf} ${FileExists} "$INSTDIR\data\qiwo_grammar.yaml"
+    DetailPrint "Keeping existing grammar configuration."
+  ${Else}
+    File "data\qiwo_grammar.yaml"
+  ${EndIf}
+  File /x "qiwo_grammar.yaml" /x "qiwo_grammar.wanxiang.yaml" /x "qiwo_platform.desktop.yaml" "data\*.yaml"
   File /nonfatal "data\*.txt"
   File /nonfatal "data\*.gram"
   ; GPL-3.0 license text and statement of modifications for the bundled data
@@ -456,7 +479,7 @@ Section /o "万象长句语法模型（联网下载 ~366 MB）" WanxiangGrammar
   File /oname=install-grammar.ps1 "install-grammar.ps1"
   File /oname=grammar-model.yaml "grammar-model.yaml"
   SetDetailsView show
-  DetailPrint "Downloading optional Wanxiang grammar (SHA-256 verified)..."
+  DetailPrint "Checking optional Wanxiang grammar (SHA-256)..."
   nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-grammar.ps1" -DataDir "$INSTDIR\data" -DownloadUrl "${QIWO_MODEL_URL}" -ExpectedSha256 "${QIWO_MODEL_SHA256}" -ExpectedSize "${QIWO_MODEL_SIZE}" -GrammarConfig "$PLUGINSDIR\grammar-model.yaml"'
   Pop $0
   StrCmp $0 "0" grammar_installed grammar_failed
