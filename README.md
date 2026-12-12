@@ -1,5 +1,10 @@
 # 齐我输入法 · Windows
 
+> **开源声明与上游说明**
+>
+> 本项目基于 [rime/weasel](https://github.com/rime/weasel) 二次开发，遵循上游的 [GNU GPL-3.0](LICENSE.txt)。
+> 在上游基础上，我们集成了齐我词库、WebDAV 跨端同步和伴侣端（齐我助手），并优化了 Windows 安装器。
+
 Qiwo Input Method for Windows —— 基于 [RIME | 中州韵输入法引擎](https://rime.im)
 的 TSF 输入法，派生自 [rime/weasel](https://github.com/rime/weasel)（小狼毫）。
 
